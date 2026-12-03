@@ -3,6 +3,8 @@
 vt = 1
 
 [default_session]
-# Quiet greys only, a narrow box, and a long-form clock.
-command = "tuigreet --time --time-format '%A %-d %B   %H:%M' --remember --remember-session --asterisks --greeting 'Archelon' --width 56 --window-padding 3 --container-padding 3 --prompt-padding 1 --theme 'border=darkgray;title=gray;greet=white;prompt=gray;input=white;time=gray;action=darkgray;button=gray;container=black' --cmd /usr/local/bin/hypr-session"
+# Archelon Shell's login screen in a bare Hyprland; the text login (tuigreet) if it can't
+# start. See /usr/local/bin/archelon-greeter (touch /etc/archelon/text-login to always use
+# the text login).
+command = "/usr/local/bin/archelon-greeter"
 user = "greeter"

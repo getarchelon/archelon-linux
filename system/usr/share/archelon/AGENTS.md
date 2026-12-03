@@ -23,7 +23,7 @@ https://github.com/getarchelon/archelon-linux. You may change the system and its
 | Plugins (Beacon entries, shortcuts, hooks) | `archelon-plugin` (`list`, `new`, `check`, `run`, `install`, `publish`). Yours: `~/.config/archelon/plugins/<id>/`. Format: `/usr/share/archelon/plugins-guide.md`; read it before writing one. Prefer a plugin to editing Archelon's own files. |
 | Wallpapers | `/usr/share/backgrounds/archelon/`; set one with `archelon-shell ipc call wallpaper set <path>` |
 | Launcher names and hidden entries | `/usr/local/lib/archelon/tidy-launcher` (re-run as root after editing) |
-| Login screen | greetd + tuigreet, `/etc/greetd/config.toml` |
+| Login screen | greetd runs `archelon-greeter`: Archelon Shell's login screen (`greeter.qml` in the shell, drawn like the lock screen) in a bare Hyprland (`Greeter/hyprland.lua`). It falls back to tuigreet if it can't start; Ctrl + Alt + Backspace there, or `touch /etc/archelon/text-login`, picks the text login. Your wallpaper and colour reach it through `/var/lib/archelon/greeter/<user>/`. Logs: `/var/cache/archelon-greeter/` |
 | Keyring (Secret Service) | gnome-keyring, unlocked at login by `/etc/pam.d/greetd`; apps store tokens there |
 | Boot splash | Plymouth theme `archelon` |
 | Firewall | ufw: incoming blocked, outgoing allowed. Open a port only when the user asks: `pkexec ufw allow <port>/tcp`; check with `pkexec ufw status` |

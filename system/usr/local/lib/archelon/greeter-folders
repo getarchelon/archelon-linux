@@ -1,0 +1,13 @@
+#!/bin/sh
+# Run as root: makes /var/lib/archelon/greeter/<user>/ for everyone who can log in, owned by
+# them, so their shell can leave the login screen their wallpaper, colour and picture
+# (shell/src/Modules/ArchelonLock/GreeterLook.qml). Safe to run again.
+set -eu
+base=/var/lib/archelon/greeter
+install -d -m 755 "$base"
+getent passwd | while IFS=: read -r name _ uid gid _ home shell; do
+  [ "$uid" -ge 1000 ] && [ "$uid" -lt 60000 ] || continue
+  case $shell in *nologin|*false) continue ;; esac
+  [ -d "$home" ] || continue
+  install -d -m 755 -o "$uid" -g "$gid" "$base/$name"
+done
