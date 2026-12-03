@@ -392,8 +392,16 @@ run_installer() {
   ((status == 0)) || die "the installer failed in the VM (exit $status); see ~/.cache/archelon/ there (tools/mac-vm.sh ssh)"
 }
 
+# Straight into the desktop at start-up: the VM sits behind the Mac's own login, so the
+# login screen only gets in the way. greetd runs this session once per boot; the login
+# screen still comes back on logging out. (The installer rewrites greetd's config, so
+# this is added again after every run.)
+autologin_cmd() {
+  printf '%s' "grep -q '^\[initial_session\]' /etc/greetd/config.toml || printf '\n[initial_session]\ncommand = \"/usr/local/bin/hypr-session\"\nuser = \"%s\"\n' '$VM_USER' >> /etc/greetd/config.toml"
+}
+
 finish_root_access() {
-  ssh_vm root 'rm -f /etc/sudoers.d/zz-archelon-vm-setup /root/.ssh/authorized_keys' || true
+  ssh_vm root "$(autologin_cmd); rm -f /etc/sudoers.d/zz-archelon-vm-setup /root/.ssh/authorized_keys" || true
 }
 
 # ---- commands ------------------------------------------------------------------
@@ -457,7 +465,8 @@ cmd_sync() {
   defaults_for_mac
   copy_repo
   step "Running the installer again"
-  ssh_vm "$VM_USER" -t "cd ~/archelon && ./install.sh --yes ${ARCHELON_INSTALL_ARGS:-}"
+  # sudo is still signed in from the installer, in the same session.
+  ssh_vm "$VM_USER" -t "cd ~/archelon && ./install.sh --yes ${ARCHELON_INSTALL_ARGS:-} && sudo sh -c $(printf %q "$(autologin_cmd)")"
 }
 
 cmd_delete() {
