@@ -20,6 +20,7 @@ install_user_config() {
   init_desktop_widgets
   link_agent_guides
   init_agent_statusline
+  use_zsh
   # Folders open in the File Manager (COSMIC Files).
   [[ $DRY_RUN = 0 ]] && has_cmd xdg-mime \
     && run xdg-mime default com.system76.CosmicFiles.desktop inode/directory

@@ -147,6 +147,7 @@ install_system() {
            archelon-rollback archelon-open-with archelon-titlebars; do
     install_root_file "system/usr/local/bin/$f" "/usr/local/bin/$f" 755
   done
+  install_terminal_files
   install_plugin_system
   install_file_picker
   for f in "$ARCHELON_ROOT"/system/usr/local/share/applications/*.desktop; do

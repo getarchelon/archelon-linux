@@ -137,7 +137,7 @@ Singleton {
     function runUpdates(opts) {
         const custom = SettingsData.updaterUseCustomCommand ? (SettingsData.updaterCustomCommand || "").trim() : "";
         const command = custom ? ["sh", "-c", custom] : ["archelon-update"];
-        Quickshell.execDetached(["ghostty", "--title=Update", "--wait-after-command=true", "-e"].concat(command));
+        Quickshell.execDetached(["archelon-terminal", "--title=Update", "--hold", "--"].concat(command));
     }
 
     function cancelUpdates() {

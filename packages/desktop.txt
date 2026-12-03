@@ -16,8 +16,13 @@ qt6-multimedia
 greetd
 greetd-tuigreet
 
-ghostty
-cosmic-files           # shown as "File Manager"
+foot                   # the terminal: draws on the CPU, so it needs no OpenGL (fast in VMs too)
+zsh                    # your shell (/usr/share/archelon/zshrc)
+zsh-completions
+zsh-autosuggestions
+zsh-syntax-highlighting
+starship               # the prompt (~/.config/starship.toml)
+cosmic-files          # shown as "File Manager"
 gvfs
 file-roller
 fastfetch

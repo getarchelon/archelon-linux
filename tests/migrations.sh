@@ -251,7 +251,7 @@ mkdir -p "$ARCHELON_APPLICATIONS"; cp "$ARCHELON_ROOT/system/usr/local/share/app
 : > "$TMP/root.log"; run_migration $E >>"$TMP/out2" 2>&1
 expect "already there: no root call" "$MIGRATION_STATUS $(wc -l < "$TMP/root.log")" "0 0"
 expect "entry runs archelon-update in a terminal" \
-  "$(grep -c '^Exec=ghostty .*-e /usr/local/bin/archelon-update$' "$ARCHELON_ROOT/system/usr/local/share/applications/archelon-update.desktop")" 1
+  "$(grep -c '^Exec=archelon-terminal .*-- /usr/local/bin/archelon-update$' "$ARCHELON_ROOT/system/usr/local/share/applications/archelon-update.desktop")" 1
 if has_cmd desktop-file-validate; then
   expect "entry passes desktop-file-validate" "$(desktop-file-validate "$ARCHELON_ROOT/system/usr/local/share/applications/archelon-update.desktop" 2>&1)" ""
 fi
@@ -1050,6 +1050,29 @@ if git -C "$ARCHELON_ROOT" cat-file -e 98011df 2>/dev/null; then
   expect "a swipe you changed: left alone, no backup" \
     "$MIGRATION_STATUS $(cmp -s "$INP" "$TMP/mine.lua" && echo same) $(ls "$HOME/.config/archelon-backup" 2>/dev/null | wc -l)" "0 same 0"
 fi
+
+echo "== 1796321799-foot-and-zsh-yours"
+W=1796321799-foot-and-zsh-yours
+VARS=$CONF/user/vars.lua
+mkdir -p "$CONF/user"
+fake_zsh() { printf '#!/bin/sh\n' > "$TMP/bin/zsh"; chmod +x "$TMP/bin/zsh"; }
+fake_zsh
+( export PATH=$TMP/bin:$PATH
+  printf 'return {\n  terminal    = "ghostty",\n  browser     = "x",\n}\n' > "$VARS"
+  rm -rf "$XDG_CONFIG_HOME/foot" "$XDG_CONFIG_HOME/starship.toml" "$HOME/.zshrc"
+  : > "$TMP/root.log"; migrate
+  expect "Super + Return: ghostty becomes foot" "$MIGRATION_STATUS $(grep -c '"foot",' "$VARS")" "0 1"
+  expect "foot and starship settings brought" "$(cmp -s "$XDG_CONFIG_HOME/foot/foot.ini" "$ARCHELON_ROOT/config/foot/foot.ini" && echo foot) $([[ -f $XDG_CONFIG_HOME/starship.toml ]] && echo starship)" "foot starship"
+  expect "a ~/.zshrc that sources the defaults" "$(grep -cxF 'source /usr/share/archelon/zshrc' "$HOME/.zshrc")" 1
+  printf 'return {\n  terminal    = "kitty",\n}\n' > "$VARS"
+  printf 'alias x=y\n' > "$HOME/.zshrc"
+  echo mine > "$XDG_CONFIG_HOME/foot/foot.ini"
+  migrate
+  expect "your terminal, foot settings and ~/.zshrc kept" "$MIGRATION_STATUS $(grep -c kitty "$VARS") $(cat "$XDG_CONFIG_HOME/foot/foot.ini") $(head -1 "$HOME/.zshrc" | grep -c archelon) $(grep -c 'alias x=y' "$HOME/.zshrc")" "0 1 mine 1 1"
+  migrate
+  expect "second run: the line isn't doubled" "$MIGRATION_STATUS $(grep -c 'archelon/zshrc' "$HOME/.zshrc")" "0 1"
+)
+rm -f "$TMP/bin/zsh" "$HOME/.zshrc"
 
 echo
 if ((FAILS)); then echo "$FAILS of $COUNT failed"; exit 1; fi

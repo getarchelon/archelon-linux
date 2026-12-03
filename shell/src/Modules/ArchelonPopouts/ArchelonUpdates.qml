@@ -109,7 +109,7 @@ DPopout {
             packages: root.packages
             onUpdateNow: {
                 root.close();
-                Quickshell.execDetached(["ghostty", "--title=Update", "--wait-after-command=true", "-e", "archelon-update"]);
+                Quickshell.execDetached(["archelon-terminal", "--title=Update", "--hold", "--", "archelon-update"]);
             }
             onCheckAgain: {
                 root.refresh();

@@ -1,0 +1,56 @@
+# Archelon's prompt (starship: https://starship.rs/config/). Quiet: the folder, git when
+# you're in a repo, how long a slow command took, and a ❯ that turns red after a failure.
+# Colours are the terminal's own, so they follow the theme (archelon-theme).
+"$schema" = "https://starship.rs/config-schema.json"
+
+add_newline = true
+format = "$username$hostname$directory$git_branch$git_status$python$nodejs$rust$golang$cmd_duration$line_break$character"
+
+[character]
+success_symbol = "[❯](bold blue)"
+error_symbol = "[❯](bold red)"
+
+[directory]
+style = "bold blue"
+truncation_length = 4
+truncate_to_repo = true
+
+[git_branch]
+symbol = " "
+style = "bright-black"
+format = "[$symbol$branch]($style) "
+
+[git_status]
+style = "yellow"
+format = "([$all_status$ahead_behind]($style) )"
+
+[cmd_duration]
+min_time = 2000
+style = "bright-black"
+format = "[$duration]($style) "
+
+# Only over SSH.
+[username]
+style_user = "bright-black"
+format = "[$user]($style)"
+
+[hostname]
+style = "bright-black"
+format = "[@$hostname]($style) "
+
+[python]
+format = "[$symbol$virtualenv]($style) "
+style = "bright-black"
+
+[nodejs]
+format = "[$symbol$version]($style) "
+style = "bright-black"
+detect_files = ["package.json"]
+
+[rust]
+format = "[$symbol$version]($style) "
+style = "bright-black"
+
+[golang]
+format = "[$symbol$version]($style) "
+style = "bright-black"

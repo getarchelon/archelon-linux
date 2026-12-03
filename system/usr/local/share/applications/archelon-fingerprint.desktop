@@ -2,7 +2,7 @@
 Type=Application
 Name=Fingerprint
 Comment=Unlock sudo, password dialogs and the lock screen with your fingerprint
-Exec=ghostty "--title=Fingerprint" --wait-after-command=true -e /usr/local/bin/archelon-fingerprint
+Exec=archelon-terminal "--title=Fingerprint" --hold -- /usr/local/bin/archelon-fingerprint
 Icon=fingerprint
 Terminal=false
 Categories=Settings;Security;

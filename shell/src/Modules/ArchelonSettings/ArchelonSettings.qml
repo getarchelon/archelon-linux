@@ -259,7 +259,7 @@ Scope {
             return;
         if (row.run)
             Quickshell.execDetached(row.terminal
-                ? ["ghostty", "--title=" + row.action, "--wait-after-command=true", "-e"].concat(row.run)
+                ? ["archelon-terminal", "--title=" + row.action, "--hold", "--"].concat(row.run)
                 : row.run);
         else if (row.call)
             call(row.call, row);

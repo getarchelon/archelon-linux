@@ -35,6 +35,8 @@ bvnc.desktop
 lstopo.desktop
 jconsole-java-openjdk.desktop
 jshell-java-openjdk.desktop
+footclient.desktop
+foot-server.desktop
 "
 
 marker="X-Archelon-Override=true"

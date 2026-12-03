@@ -34,7 +34,7 @@ thin accent line, sharp 2 px corners on panels and windows alike, Inter type wit
 Mono for the figures, a flat bar along the top edge, and quick motion with no shadows.
 Everything follows one accent colour, so `archelon-theme crimson` turns every blue line red.
 
-<p align="center"><img src="docs/screenshots/windows.png" alt="Two Ghostty terminals tiled by Hyprland: fastfetch and btop" width="860"></p>
+<p align="center"><img src="docs/screenshots/windows.png" alt="Two terminals tiled by Hyprland: fastfetch and btop" width="860"></p>
 
 **Super+Space** is one search for everything: apps, open windows, files, settings and
 Archelon's own actions, with instant answers. Type `apps ` to browse everything installed,
@@ -77,7 +77,7 @@ to call the plugin, builds it, tests it, and asks before publishing.
 | **COSMIC Files** | Fast, modern file browser with thumbnails |
 | **Google Chrome** | Browser (the default; Firefox if Chrome can't be installed) |
 | **Geary** | Email |
-| **Ghostty** | Terminal |
+| **foot** | Terminal, with zsh: suggestions as you type, syntax colours, a starship prompt |
 | **Screenshot: Capture Area**, **Screenshot: Fullscreen** | To the clipboard and Pictures/Screenshots (also Print / Shift+Print, or Alt+Shift+4 / Alt+Shift+3 as on a Mac) |
 | **Screen Recording: Record Area**, **Record Fullscreen**, **Stop** | Video to Videos/Recordings, file copied to the clipboard (also Ctrl+Print / Ctrl+Shift+Print; press again to stop) |
 | **Screenshot or record** | Alt+Shift+5, as on a Mac: a toolbar to capture or record the screen, a window, or a selection you can move and resize (press again to stop recording) |
@@ -291,7 +291,7 @@ migrations/           fixes for existing installs, run by archelon-update
 plugins/              the built-in plugins and the curated list (catalog.toml)
 packages/             package lists (base, desktop, apps, per GPU vendor, gaming)
 system/               files installed under / (session, greeter, helpers, the agent guide)
-config/               ~/.config files: hypr, ghostty, fastfetch
+config/               ~/.config files: hypr, foot, starship, fastfetch
 branding/             logo, wallpapers, boot splash, os-release
 shell/                Archelon Shell: its source (src/, forked from DMS) and build
 docs/screenshots/     the pictures in this README

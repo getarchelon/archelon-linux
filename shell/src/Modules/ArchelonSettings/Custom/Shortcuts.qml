@@ -364,7 +364,7 @@ Column {
                             label: "Open the file"
                             onClicked: {
                                 const file = sc.origin.file || list.bindsFile;
-                                Quickshell.execDetached(["ghostty", "--title=" + file.split("/").pop(), "-e", "sh", "-c",
+                                Quickshell.execDetached(["archelon-terminal", "--title=" + file.split("/").pop(), "--", "sh", "-c",
                                                          'exec "${EDITOR:-nano}" +"$1" "$2"', "sh", String(sc.origin.line || 1), file]);
                             }
                         }

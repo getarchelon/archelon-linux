@@ -37,7 +37,7 @@ Column {
 
     function toggle(id) { openId = Memo.put("PluginList.open", openId === id ? "" : id); armed = ""; }
     function terminal(title, argv) {
-        Quickshell.execDetached(["ghostty", "--title=" + title, "--wait-after-command=true", "-e"].concat(argv));
+        Quickshell.execDetached(["archelon-terminal", "--title=" + title, "--hold", "--"].concat(argv));
     }
     function value(pid, name, spec) {
         const s = (stateData.settings || {})[pid] || {};

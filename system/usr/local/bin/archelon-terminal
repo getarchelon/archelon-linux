@@ -1,0 +1,38 @@
+#!/bin/sh
+# Run a command in Archelon's terminal (foot), for buttons, launcher entries and scripts
+# that need one. The one place that names the terminal.
+#
+#   archelon-terminal [--title=TITLE] [--hold] [--] [COMMAND [ARG...]]
+#
+#   --title=TITLE   the window's title
+#   --hold          after the command ends, say how it ended and wait for Enter before
+#                   closing, so its output can be read
+#
+# No command: a terminal with your shell.
+set -eu
+
+title="" hold=0
+while [ $# -gt 0 ]; do
+  case $1 in
+    --title=*) title=${1#--title=} ;;
+    --title)   title=${2:?--title needs a value}; shift ;;
+    --hold)    hold=1 ;;
+    --)        shift; break ;;
+    -*)        echo "archelon-terminal: unknown option $1" >&2; exit 2 ;;
+    *)         break ;;
+  esac
+  shift
+done
+
+if [ "$hold" = 1 ]; then
+  [ $# -gt 0 ] || set -- "${SHELL:-/bin/sh}"
+  # foot's own --hold leaves a window that only the mouse or Super + Q closes.
+  # shellcheck disable=SC2016  # expanded by the inner shell
+  set -- sh -c '"$@" && s=0 || s=$?
+if [ "$s" = 0 ]; then printf "\n\033[2mDone. Press Enter to close.\033[0m"
+else printf "\n\033[31mFailed (exit %s).\033[0m \033[2mPress Enter to close.\033[0m" "$s"; fi
+read -r _' sh "$@"
+fi
+
+if [ -n "$title" ]; then exec foot --title="$title" -- "$@"; fi
+exec foot -- "$@"

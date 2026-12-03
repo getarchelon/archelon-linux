@@ -44,7 +44,7 @@ Column {
         title: "Printing is off"
         detail: "Installs the print service (CUPS) and starts it; you may need to log in again"
         buttons: [{ label: "Turn on", primary: true, key: "on" }]
-        onPressed: Quickshell.execDetached(["ghostty", "--title=Turn on printing", "--wait-after-command=true", "-e", "sh", "-c",
+        onPressed: Quickshell.execDetached(["archelon-terminal", "--title=Turn on printing", "--hold", "--", "sh", "-c",
             "pkexec sh -c 'pacman -S --needed --noconfirm cups cups-filters && systemctl enable --now cups.socket' && echo && echo 'Printing is on.'"])
     }
 

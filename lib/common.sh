@@ -186,6 +186,8 @@ install_root_file() {
 
 # shellcheck source=lib/file-picker.sh
 source "$ARCHELON_ROOT/lib/file-picker.sh"
+# shellcheck source=lib/terminal.sh
+source "$ARCHELON_ROOT/lib/terminal.sh"
 
 # The plugin system: archelon-plugin and its Lua sandbox, the agent's guide and editor
 # types, the curated list, and the built-in plugins (plugins/ in the repo, replaced as a

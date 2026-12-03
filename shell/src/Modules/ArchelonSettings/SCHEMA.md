@@ -22,7 +22,7 @@ them; `ArchelonSettings.qml` reads and writes the values. A setting is one line 
 | `{ choice: KEY, label, options: [[value, "Label"], ...], hint? }` | one of a few (a segmented control for ≤4, a menu above) |
 | `{ text: KEY, label, placeholder?, hint? }` | a line of text |
 | `{ color: KEY, label, hint? }` | a colour |
-| `{ action: "Label", hint?, run: [argv] \| call: "name", terminal?, confirm?, icon? }` | a button row. `run` starts a program (`terminal: true`: in Ghostty, for anything that asks for a password); `call` is a named controller function (see below); `confirm`: press twice |
+| `{ action: "Label", hint?, run: [argv] \| call: "name", terminal?, confirm?, icon? }` | a button row. `run` starts a program (`terminal: true`: in the terminal (`archelon-terminal`, foot), for anything that asks for a password); `call` is a named controller function (see below); `confirm`: press twice |
 | `{ page: "id", label, hint?, icon? }` | opens one of this section's `pages` |
 | `{ custom: "Name", ...props }` | a component: `Custom/Name.qml` (lists, editors, live device UI) |
 | `{ info: "text" }` | a line of explanation |

@@ -93,4 +93,4 @@ rm -rf "$dir"
 exec "$agent" "\$prompt"
 EOF
 chmod +x "$dir/run"
-exec ghostty --title="New plugin" -e "$dir/run"
+exec archelon-terminal --title="New plugin" -- "$dir/run"

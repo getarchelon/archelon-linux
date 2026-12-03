@@ -5,7 +5,7 @@
 // What a new dock starts with: the first installed app of each kind (desktop entry ids).
 var STARTERS = [
     ["google-chrome", "firefox", "org.mozilla.firefox", "chromium", "brave-browser", "zen", "vivaldi-stable"],
-    ["com.mitchellh.ghostty", "kitty", "Alacritty", "org.wezfurlong.wezterm", "foot"],
+    ["foot", "com.mitchellh.ghostty", "kitty", "Alacritty", "org.wezfurlong.wezterm"],
     ["com.system76.CosmicFiles", "org.gnome.Nautilus", "org.kde.dolphin", "thunar", "nemo"]
 ];
 

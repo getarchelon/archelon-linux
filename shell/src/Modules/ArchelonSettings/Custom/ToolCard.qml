@@ -53,7 +53,7 @@ Item {
     function act(a) {
         const run = typeof a.run === "function" ? a.run(card.parsed) : a.run;
         const argv = a.terminal
-            ? ["ghostty", "--title=" + a.label, "--wait-after-command=true", "-e"].concat(run)
+            ? ["archelon-terminal", "--title=" + a.label, "--hold", "--"].concat(run)
             : run;
         runner.command = argv;
         runner.running = true;

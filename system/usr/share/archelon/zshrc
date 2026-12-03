@@ -1,0 +1,74 @@
+# Archelon's zsh defaults, sourced by ~/.zshrc (which is yours: add to it, or remove the
+# line that sources this file to start from nothing). Updated with Archelon.
+
+# Tools installed into your home (Claude Code, Grok, Antigravity, pip --user, ...).
+typeset -U path
+path=("$HOME/.local/bin" "$HOME/.grok/bin" $path)
+
+# History: shared between terminals, no duplicates, nothing starting with a space.
+HISTFILE=${HISTFILE:-$HOME/.zsh_history}
+HISTSIZE=50000
+SAVEHIST=50000
+setopt share_history hist_ignore_all_dups hist_ignore_space hist_reduce_blanks extended_history
+
+setopt auto_cd interactive_comments no_beep prompt_subst
+
+# Completion: menu with arrow keys, case-insensitive, coloured like ls.
+fpath=(/usr/share/zsh/site-functions $fpath)
+autoload -Uz compinit
+compinit -d "${XDG_CACHE_HOME:-$HOME/.cache}/zsh/zcompdump-$ZSH_VERSION"
+zstyle ':completion:*' menu select
+zstyle ':completion:*' matcher-list 'm:{a-zA-Z}={A-Za-z}' 'r:|=*' 'l:|=* r:|=*'
+zstyle ':completion:*' list-colors "${(s.:.)LS_COLORS}"
+zstyle ':completion:*' cache-path "${XDG_CACHE_HOME:-$HOME/.cache}/zsh"
+mkdir -p "${XDG_CACHE_HOME:-$HOME/.cache}/zsh"
+
+# Keys: Emacs-style editing, plus Home/End/Delete, Ctrl+arrows by word, and Up/Down
+# searching history for what is already typed.
+bindkey -e
+autoload -Uz up-line-or-beginning-search down-line-or-beginning-search
+zle -N up-line-or-beginning-search
+zle -N down-line-or-beginning-search
+() {
+  local k
+  for k in '^[[A' '^[OA'; do bindkey "$k" up-line-or-beginning-search; done
+  for k in '^[[B' '^[OB'; do bindkey "$k" down-line-or-beginning-search; done
+  for k in '^[[H' '^[OH'; do bindkey "$k" beginning-of-line; done
+  for k in '^[[F' '^[OF'; do bindkey "$k" end-of-line; done
+}
+bindkey '^[[3~' delete-char
+bindkey '^[[1;5C' forward-word
+bindkey '^[[1;5D' backward-word
+bindkey '^H' backward-kill-word   # Ctrl + Backspace
+
+# Everyday commands, with the tools Archelon installs.
+if (( $+commands[eza] )); then
+  alias ls='eza --group-directories-first' ll='eza -l --git --group-directories-first' la='eza -la --git --group-directories-first'
+else
+  alias ls='ls --color=auto' ll='ls -lh --color=auto' la='ls -lah --color=auto'
+fi
+alias grep='grep --color=auto'
+(( $+commands[zoxide] )) && eval "$(zoxide init zsh)"
+if (( $+commands[fzf] )); then
+  source <(fzf --zsh) 2>/dev/null   # Ctrl + R history search, Ctrl + T files, Alt + C folders
+fi
+
+# The terminal learns the folder you are in (new terminals open there: Ctrl + Shift + N)
+# and where each prompt starts (jump between them: Ctrl + Shift + Z / X in foot).
+_archelon_osc7() { print -n "\e]7;file://${HOST}${PWD// /%20}\e\\"; }
+_archelon_osc133() { print -n '\e]133;A\e\\'; }
+autoload -Uz add-zsh-hook
+add-zsh-hook chpwd _archelon_osc7
+add-zsh-hook precmd _archelon_osc133
+_archelon_osc7
+
+# The prompt: starship (~/.config/starship.toml), coloured by the theme.
+(( $+commands[starship] )) && eval "$(starship init zsh)"
+
+# Suggestions from history as you type (→ or End accepts), and syntax colours. Syntax
+# highlighting must be last.
+[[ -r /usr/share/zsh/plugins/zsh-autosuggestions/zsh-autosuggestions.zsh ]] \
+  && source /usr/share/zsh/plugins/zsh-autosuggestions/zsh-autosuggestions.zsh
+ZSH_AUTOSUGGEST_STRATEGY=(history completion)
+[[ -r /usr/share/zsh/plugins/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh ]] \
+  && source /usr/share/zsh/plugins/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh

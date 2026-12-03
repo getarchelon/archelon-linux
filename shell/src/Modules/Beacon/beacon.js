@@ -470,7 +470,7 @@ function actions() {
           keywords: ["desktop", "home", "show desktop"], hypr: "require(\"user.workspaces\").toggle_desktop()" },
         { id: "update", title: "Update Archelon", subtitle: "Archelon, its fixes and every package, in a terminal", icon: "system_update_alt",
           keywords: ["update", "upgrade", "pacman", "archelon-update"],
-          run: ["ghostty", "--title=Update Archelon", "--wait-after-command=true", "-e", "/usr/local/bin/archelon-update"] },
+          run: ["archelon-terminal", "--title=Update Archelon", "--hold", "--", "/usr/local/bin/archelon-update"] },
         { id: "clipboard", title: "Clipboard history", subtitle: "Super + V", icon: "content_paste",
           keywords: ["clipboard", "paste", "copied"], run: ["archelon-shell", "ipc", "call", "clipboard", "toggle"] },
         { id: "notifications", title: "Notifications", subtitle: "Super + N", icon: "notifications",
@@ -618,7 +618,7 @@ function scopeSuggest(text) {
 // Rows are plain data: kind "page" goes to a page, "action" runs `run` (twice for
 // confirm), "try" fills the search box.
 function pluginTerminal(title, argv) {
-    return ["ghostty", "--title=" + title, "--wait-after-command=true", "-e"].concat(argv);
+    return ["archelon-terminal", "--title=" + title, "--hold", "--"].concat(argv);
 }
 
 // Plugin entries for the ordinary search (they join "Archelon").
