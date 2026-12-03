@@ -5,7 +5,10 @@ hl.config({
   general = {
     -- Mouse: drag a window's border or the gap next to it to resize (DMS turns this off)
     resize_on_border = true,
+    -- Only the window you're in has a border (the accent); the others have none.
+    col = { inactive_border = "rgba(00000000)" },
   },
+  group = { col = { border_inactive = "rgba(00000000)", border_locked_inactive = "rgba(00000000)" } },
   -- The pointer stays where you left it: switching workspace (keys, scroll, swipe,
   -- overview), moving focus or changing display never warps or centres it on a window.
   -- (Overrides DMS Settings > Cursor warp options.)
