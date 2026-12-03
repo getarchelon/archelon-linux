@@ -1,0 +1,5 @@
+# A virtual machine's virtio GPU (QEMU, UTM on a Mac): OpenGL through VirGL, Vulkan
+# through Venus where the host offers it, and software Vulkan as the fallback.
+mesa
+vulkan-virtio
+vulkan-swrast

@@ -43,6 +43,18 @@ build_chrome() {   # build_chrome DIR
 
 install_browser() {
   step "Browser"
+  # Google builds Chrome for x86_64 only; on ARM (Arch Linux ARM) the browser is Chromium,
+  # Chrome's open-source base, from the official repos.
+  if is_arm; then
+    if [[ $DRY_RUN = 1 ]]; then
+      info "[dry-run] would install chromium and make it the default browser"
+      return 0
+    fi
+    as_root pacman -S --needed --noconfirm chromium
+    set_default_browser chromium
+    ok "Chromium with LastPass, set as default"
+    return 0
+  fi
   if has_pkg google-chrome; then
     set_default_browser
     ok "Google Chrome (already installed), with LastPass"
@@ -72,21 +84,23 @@ install_browser() {
 
 # LastPass: Chrome offers to turn the extension on the first time it starts (one click),
 # and keeps it updated from the Chrome Web Store. Removable like any other extension.
-add_lastpass() {
+add_lastpass() {   # add_lastpass [google-chrome|chromium]
+  local dir=${1:-google-chrome}
   install_root_file system/usr/share/google-chrome/extensions/hdokiejnpimakedhajhdlcegeplioahd.json \
-    /usr/share/google-chrome/extensions/hdokiejnpimakedhajhdlcegeplioahd.json
+    "/usr/share/$dir/extensions/hdokiejnpimakedhajhdlcegeplioahd.json"
 }
 
-set_default_browser() {
-  add_lastpass
+set_default_browser() {   # set_default_browser [google-chrome|chromium]
+  local browser=${1:-google-chrome}
+  add_lastpass "$browser"
   [[ $DRY_RUN = 1 ]] && return 0
   # A brand-new account has no ~/.config yet, and xdg-mime won't create it.
   mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}"
   if has_cmd xdg-settings; then
-    run xdg-settings set default-web-browser google-chrome.desktop || warn "couldn't make Chrome the default browser"
+    run xdg-settings set default-web-browser "$browser.desktop" || warn "couldn't make $browser the default browser"
   fi
   if has_cmd xdg-mime; then
-    run xdg-mime default google-chrome.desktop \
+    run xdg-mime default "$browser.desktop" \
       x-scheme-handler/http x-scheme-handler/https text/html application/xhtml+xml || true
   fi
   return 0

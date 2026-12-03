@@ -40,7 +40,9 @@ machine amd-desktop; cpu AuthenticAMD; pci 0000:03:00.0 0x1002 0x744c 0x030000
 expect "AMD desktop" "$(detect_gpus; gpu_summary)" "AMD"
 expect "  AMD CPU" "$(cpu_vendor)" AuthenticAMD
 machine vm; pci 0000:00:01.0 0x1af4 0x1050 0x030000
-expect "virtio GPU" "$(detect_gpus; gpu_summary)" "other"
+expect "virtio GPU" "$(detect_gpus; gpu_summary)" "virtio"
+printf 'processor\t: 0\nBogoMIPS\t: 48.00\nCPU implementer\t: 0x61\n' > "$HW_ROOT/proc/cpuinfo"
+expect "  ARM CPU: no vendor, no failure" "$(cpu_vendor; echo "rc=$?")" "rc=0"
 
 echo "== NVIDIA driver choice"
 machine rtx4060; pci 0000:01:00.0 0x10de 0x28e0 0x030000

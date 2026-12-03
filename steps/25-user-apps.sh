@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # AI command-line tools that Arch doesn't package, installed from their vendors into
 # your home (no root). They download in the background while pacman installs the system.
-# Codex comes from the Arch repos instead (packages/apps.txt).
+# Codex comes from the Arch repos instead (packages/apps.txt), except on ARM.
 
 USER_APP_LOG_DIR=${XDG_CACHE_HOME:-$HOME/.cache}/archelon
 declare -A USER_APP_PIDS=()
@@ -24,9 +24,30 @@ app_antigravity_cli() {
   echo "installed $("$HOME/.local/bin/agy" --version 2>/dev/null | head -1)"
 }
 
+# Codex on ARM: Arch Linux ARM doesn't package it (x86_64 gets openai-codex from Arch),
+# so OpenAI's own build, from its latest GitHub release.
+app_codex() {
+  has_cmd codex || [[ -x $HOME/.local/bin/codex ]] && { echo "already installed"; return 0; }
+  local tmp
+  tmp=$(mktemp -d)
+  curl -fsSL -o "$tmp/codex.tar.gz" \
+    https://github.com/openai/codex/releases/latest/download/codex-aarch64-unknown-linux-musl.tar.gz
+  tar -xzf "$tmp/codex.tar.gz" -C "$tmp"
+  install -Dm755 "$tmp/codex-aarch64-unknown-linux-musl" "$HOME/.local/bin/codex"
+  rm -rf "$tmp"
+  echo "installed $("$HOME/.local/bin/codex" --version 2>/dev/null | head -1)"
+}
+
+user_app_list() {
+  USER_APPS=(claude grok antigravity_cli)
+  if is_arm; then USER_APPS+=(codex); fi
+}
+
 start_user_apps() {
   step "AI tools"
-  local apps=(claude grok antigravity_cli) a
+  local a USER_APPS apps
+  user_app_list
+  apps=("${USER_APPS[@]}")
   if [[ $DRY_RUN = 1 ]]; then
     for a in "${apps[@]}"; do info "[dry-run] would install ${a//_/ } into your home"; done
     return 0
@@ -36,14 +57,16 @@ start_user_apps() {
     ( set -Eeuo pipefail; "app_$a" ) >"$USER_APP_LOG_DIR/$a.log" 2>&1 </dev/null &
     USER_APP_PIDS[$a]=$!
   done
-  ok "Claude Code, Grok and Antigravity downloading in the background"
+  if is_arm; then ok "Claude Code, Grok, Antigravity and Codex downloading in the background"
+  else ok "Claude Code, Grok and Antigravity downloading in the background"; fi
 }
 
 wait_user_apps() {
   [[ $DRY_RUN = 1 ]] && return 0
   step "AI tools ready"
-  local a failed=0 done=()
-  for a in claude grok antigravity_cli; do
+  local a failed=0 done=() USER_APPS
+  user_app_list
+  for a in "${USER_APPS[@]}"; do
     [[ -n ${USER_APP_PIDS[$a]:-} ]] || continue
     if wait "${USER_APP_PIDS[$a]}"; then
       log "$a: $(tail -1 "$USER_APP_LOG_DIR/$a.log")"
@@ -55,9 +78,10 @@ wait_user_apps() {
   done
   local names=() a2
   for a2 in "${done[@]}"; do
-    case $a2 in claude) names+=("Claude Code") ;; grok) names+=("Grok") ;; antigravity_cli) names+=("Antigravity") ;; esac
+    case $a2 in claude) names+=("Claude Code") ;; grok) names+=("Grok") ;; antigravity_cli) names+=("Antigravity") ;;
+      codex) names+=("Codex") ;; esac
   done
-  names+=("Codex")
+  is_arm || names+=("Codex")   # x86_64: from the Arch repos
   local joined
   printf -v joined '%s, ' "${names[@]}"
   ok "${joined%, }"

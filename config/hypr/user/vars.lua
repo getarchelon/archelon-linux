@@ -3,5 +3,6 @@ return {
   mod         = "SUPER",
   terminal    = "foot",
   fileManager = "cosmic-files",
-  browser     = "google-chrome-stable",
+  -- The default browser (Chrome; Chromium on ARM; whichever you make the default).
+  browser     = 'gtk-launch "$(xdg-settings get default-web-browser)"',
 }

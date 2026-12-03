@@ -7,7 +7,7 @@ preflight() {
   [[ -f /etc/arch-release ]] || die "this isn't Arch Linux (no /etc/arch-release)"
   has_cmd pacman || die "pacman not found"
   [[ -d /run/systemd/system ]] || die "systemd isn't running (are you in a chroot?)"
-  [[ $(uname -m) = x86_64 ]] || die "only x86_64 is supported"
+  [[ $ARCH = x86_64 || $ARCH = aarch64 ]] || die "only x86_64 and aarch64 (Arch Linux ARM) are supported"
 
   if [[ $DRY_RUN = 0 ]]; then
     has_cmd sudo || die "sudo is missing: as root, run  pacman -S sudo  and add yourself to wheel"

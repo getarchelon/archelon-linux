@@ -249,7 +249,12 @@ pacman_keyring_ready() {
   # The whole listing first: grep -q stopping early would fail gpg under pipefail.
   local keys
   keys=$("${gpg[@]}" --homedir "$dir" --batch --no-permission-warning --list-keys 2>/dev/null) || true
-  grep -qE '^uid +\[ *(full|ultimate) *\].*@master-key\.archlinux\.org' <<<"$keys"
+  if is_arm; then
+    # Arch Linux ARM signs with its build keys, trusted once populated.
+    grep -qE '^uid +\[ *(full|ultimate) *\].*@archlinuxarm\.org' <<<"$keys"
+  else
+    grep -qE '^uid +\[ *(full|ultimate) *\].*@master-key\.archlinux\.org' <<<"$keys"
+  fi
 }
 ensure_pacman_keyring() {
   [[ $DRY_RUN = 1 ]] && return 0
@@ -258,7 +263,7 @@ ensure_pacman_keyring() {
   spin_text "$(title_fmt "$STEP_TITLE")  ${C_DIM}setting up the package keys$C_OFF"
   # Bounded: a gpg-agent that hangs must not hang the install.
   as_root timeout 300 pacman-key --init || warn "pacman-key --init failed; see $LOG"
-  as_root timeout 300 pacman-key --populate archlinux || warn "pacman-key --populate failed; see $LOG"
+  as_root timeout 300 pacman-key --populate "$(keyring_name)" || warn "pacman-key --populate failed; see $LOG"
   if pacman_keyring_ready; then info "pacman keyring set up"
   else warn "couldn't confirm pacman's keyring; the install retries the keys if a package fails"; fi
   spin_text "$(title_fmt "$STEP_TITLE")"
@@ -306,6 +311,14 @@ sync_clock() {
 }
 
 has_cmd() { command -v "$1" >/dev/null 2>&1; }
+
+# The processor: x86_64 (Arch Linux), or aarch64 (Arch Linux ARM: an Apple-silicon Mac's
+# virtual machine, tools/mac-vm.sh, or an ARM board). ARCHELON_ARCH overrides it (tests).
+ARCH=${ARCHELON_ARCH:-$(uname -m)}
+is_arm() { [[ $ARCH = aarch64 ]]; }
+# pacman's keyring: the name pacman-key populates, and its package.
+keyring_name() { if is_arm; then echo archlinuxarm; else echo archlinux; fi; }
+keyring_pkg() { echo "$(keyring_name)-keyring"; }
 has_pkg() { pacman -Qq "$1" >/dev/null 2>&1; }
 dmi() { cat "${HW_ROOT:-}/sys/class/dmi/id/$1" 2>/dev/null || true; }
 

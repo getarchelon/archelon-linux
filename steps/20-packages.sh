@@ -22,7 +22,10 @@ collect_packages() {
     open)    mapfile -t -O "${#PKGS[@]}" PKGS < <(read_pkg_list gpu-nvidia) ;;
     legacy|nouveau) mapfile -t -O "${#PKGS[@]}" PKGS < <(read_pkg_list gpu-nouveau) ;;
   esac
+  ((${#VIRTIO_GPUS[@]})) && mapfile -t -O "${#PKGS[@]}" PKGS < <(read_pkg_list gpu-virtio)
   ((${#OTHER_GPUS[@]}))  && mapfile -t -O "${#PKGS[@]}" PKGS < <(read_pkg_list gpu-generic)
+  # A virtual machine: the guest agent, so the host can see its address and shut it down.
+  if [[ $(systemd-detect-virt 2>/dev/null) =~ ^(qemu|kvm)$ ]]; then PKGS+=(qemu-guest-agent); fi
   [[ $WITH_AI = 1 ]] && mapfile -t -O "${#PKGS[@]}" PKGS < <(read_pkg_list apps)
   [[ $WITH_AI = 0 ]] && mapfile -t -O "${#PKGS[@]}" PKGS < <(read_pkg_list apps | grep -vx openai-codex)
   local x
@@ -33,8 +36,16 @@ collect_packages() {
     AuthenticAMD) PKGS+=(amd-ucode) ;;
   esac
 
-  # 32-bit graphics libraries are only for Steam and other 32-bit games.
-  has_extra gaming || mapfile -t PKGS < <(printf '%s\n' "${PKGS[@]}" | grep -v '^lib32-')
+  # 32-bit graphics libraries are only for Steam and other 32-bit games (x86 only).
+  if is_arm || ! has_extra gaming; then
+    mapfile -t PKGS < <(printf '%s\n' "${PKGS[@]}" | grep -v '^lib32-')
+  fi
+  # Arch Linux ARM names its generic kernel linux-aarch64; Codex comes from its vendor
+  # there (steps/25-user-apps.sh), as Arch Linux ARM doesn't package it.
+  if is_arm; then
+    mapfile -t PKGS < <(printf '%s\n' "${PKGS[@]}" \
+      | sed -e 's/^linux$/linux-aarch64/' -e 's/^linux-headers$/linux-aarch64-headers/' | grep -vx openai-codex)
+  fi
   mapfile -t PKGS < <(printf '%s\n' "${PKGS[@]}" | awk '!seen[$0]++')
 }
 
@@ -84,8 +95,8 @@ install_packages() {
   # months back) doesn't know packagers added since, and their packages would fail the
   # signature check. Only the keyring, and the full -Syu follows straight away.
   ensure_pacman_keyring
-  as_root pacman -Sy --needed --noconfirm archlinux-keyring \
-    || warn "couldn't update archlinux-keyring first; trying the install anyway"
+  as_root pacman -Sy --needed --noconfirm "$(keyring_pkg)" \
+    || warn "couldn't update $(keyring_pkg) first; trying the install anyway"
 
   # -Syu, never -Sy alone: Arch doesn't support partial upgrades.
   pacman_install -Syu --needed --noconfirm "${keep[@]}"
@@ -107,8 +118,8 @@ pacman_install() {
     ((st == 0)) && return 0
     if ((try == 2)) || ! signature_failure "$from"; then break; fi
     warn "some package signatures didn't check out; refreshing the keys and trying again"
-    as_root pacman-key --populate archlinux || true
-    as_root pacman -Sy --noconfirm archlinux-keyring || true
+    as_root pacman-key --populate "$(keyring_name)" || true
+    as_root pacman -Sy --noconfirm "$(keyring_pkg)" || true
   done
   die "pacman failed (exit $st); see $LOG"
 }
