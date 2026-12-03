@@ -56,7 +56,7 @@ M.FIT_GAP = 8
 -- Which windows get Archelon's bar is detected (archelon-titlebars). For an app it gets
 -- wrong, add a Lua pattern on its class from user/local.lua (it then never gets a bar):
 --   table.insert(require("user.classic").OWN_TITLEBARS, "^my%.app$")
-M.OWN_TITLEBARS = {}
+M.OWN_TITLEBARS = { "^org%.archelon%.Files$" }   -- Files draws its own header
 -- Never floated by a workspace, nor given its opening size: the shell and apps that float
 -- by their own rule (user/rules.lua). Hyprland regexes.
 M.OWN_FLOAT = { "org\\.quickshell", "archelon.*", "org\\.pulseaudio\\.pavucontrol" }

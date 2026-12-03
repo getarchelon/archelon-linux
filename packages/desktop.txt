@@ -22,7 +22,9 @@ zsh-completions
 zsh-autosuggestions
 zsh-syntax-highlighting
 starship               # the prompt (~/.config/starship.toml)
-cosmic-files          # shown as "File Manager"
+udisks2                # Files: drives (open, unmount, eject)
+poppler                # Files: PDF thumbnails (pdftoppm)
+ffmpegthumbnailer      # Files: video thumbnails
 gvfs
 file-roller
 fastfetch

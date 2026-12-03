@@ -150,6 +150,7 @@ install_system() {
   install_terminal_files
   install_plugin_system
   install_file_picker
+  install_files_app
   for f in "$ARCHELON_ROOT"/system/usr/local/share/applications/*.desktop; do
     install_root_file "system/usr/local/share/applications/${f##*/}" "/usr/local/share/applications/${f##*/}"
   done
