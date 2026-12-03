@@ -686,7 +686,8 @@ FocusScope {
         default:
             if (!typeAheadEnabled || (modifiers !== Qt.NoModifier && modifiers !== Qt.ShiftModifier))
                 return;
-            if (event.text === "" || event.text.charCodeAt(0) < 0x20)
+            // Control characters (Delete's text is DEL, 0x7f) are keys for the app, not a name.
+            if (event.text === "" || event.text.charCodeAt(0) < 0x20 || event.text.charCodeAt(0) === 0x7f)
                 return;
             typeAhead(event.text);
         }
