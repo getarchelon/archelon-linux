@@ -4,12 +4,16 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import Quickshell
 import qs.Common
+import Quickshell.Io
 import qs.Services
+import "FilesDiff.js" as FilesDiff
 
 // The file browser's backend (DCommon FileBrowser through Host.files): it was the dms
 // daemon's files service. Now each listing is one `find` run, sorted, filtered and paged
-// here. There is no inotify watch: a listing is re-read when the browser regains focus
-// (pollOnFocus) or pages. Images are their own thumbnails.
+// here. A folder on screen is watched (inotify, through files-op watch): what changes in
+// it is read again and sent as a batch the view applies in place, keeping its scroll and
+// selection. Without files-op, a listing is re-read when the browser regains focus.
+// Images are their own thumbnails; PDFs and videos get theirs from files-op.
 Singleton {
     id: root
     readonly property var log: Log.scoped("FilesService")
@@ -31,6 +35,94 @@ Singleton {
     property int refCount: 0
     property var _watches: ({})
     property int _nextWatch: 1
+    property int _watchCount: 0
+
+    // files-op: Archelon Files' helper. ARCHELON_FILES_OP names another (a checkout's).
+    readonly property string opPath: Quickshell.env("ARCHELON_FILES_OP") || "/usr/local/lib/archelon/files-op"
+    property bool opAvailable: false
+    readonly property var _thumbExts: ["pdf", "mp4", "mkv", "webm", "mov", "avi", "m4v", "wmv", "flv", "mpg", "mpeg", "ogv"]
+
+    Process {
+        id: watcher
+
+        command: [root.opPath, "watch"]
+        stdinEnabled: true
+        running: root.opAvailable && root._watchCount > 0
+        stdout: SplitParser {
+            onRead: line => root._folderChanged(line)
+        }
+        onRunningChanged: {
+            if (!running)
+                return;
+            // A restarted watcher knows nothing: tell it every folder on screen again.
+            const seen = {};
+            for (const id in root._watches) {
+                const p = root._watches[id].path;
+                if (seen[p] || root.isVirtual(p))
+                    continue;
+                seen[p] = true;
+                watcher.write("add " + p + "\n");
+            }
+        }
+    }
+
+    function _follow(path) {
+        if (watcher.running && !isVirtual(path))
+            watcher.write("add " + path + "\n");
+    }
+
+    function _unfollow(path) {
+        for (const id in _watches) {
+            if (_watches[id].path === path)
+                return;
+        }
+        if (watcher.running)
+            watcher.write("del " + path + "\n");
+    }
+
+    function _folderChanged(path) {
+        for (const id in _watches) {
+            const w = _watches[id];
+            if (w.path !== path)
+                continue;
+            _list(path, (entries, code) => {
+                const current = _watches[id];
+                if (!current)
+                    return;
+                if (code) {
+                    current.seq++;
+                    root.watchEvent({
+                        "watchId": id,
+                        "kind": "gone",
+                        "seq": current.seq
+                    });
+                    return;
+                }
+                current.entries = entries;
+                const v = _view(entries, current.options);
+                const d = current.paged ? null : FilesDiff.diff(current.shown, v.shown);
+                current.shown = v.shown;
+                if (d && d.empty && v.hidden === current.hidden)
+                    return;
+                current.hidden = v.hidden;
+                current.seq++;
+                root.watchEvent(d ? {
+                    "watchId": id,
+                    "kind": "batch",
+                    "seq": current.seq,
+                    "hidden": v.hidden,
+                    "removed": d.removed,
+                    "changed": d.changed,
+                    "added": d.added,
+                    "addedAt": d.addedAt
+                } : {
+                    "watchId": id,
+                    "kind": "resync",
+                    "seq": current.seq
+                });
+            });
+        }
+    }
 
     signal watchEvent(var data)
 
@@ -42,7 +134,10 @@ Singleton {
         refCount = Math.max(0, refCount - 1);
     }
 
-    Component.onCompleted: refreshUserDirs()
+    Component.onCompleted: {
+        refreshUserDirs();
+        Proc.runCommand(null, ["test", "-x", opPath], (output, code) => root.opAvailable = code === 0, 0);
+    }
 
     // find's line per entry: type, target type, size, mtime, ctime, mode, owner, name.
     readonly property string _format: "%y\\t%Y\\t%s\\t%T@\\t%C@\\t%m\\t%u\\t%f\\n"
@@ -200,7 +295,7 @@ Singleton {
             "hidden": name.startsWith("."),
             "untrusted": false,
             "unreadable": false,
-            "thumbnailable": mime.startsWith("image/"),
+            "thumbnailable": mime.startsWith("image/") || (opAvailable && _thumbExts.includes(extension)),
             "thumbnail": "",
             "childCount": -1
         };
@@ -211,7 +306,111 @@ Singleton {
         return new RegExp("^" + re + "$", "i");
     }
 
+    // Places that aren't one folder, listed by files-op: "recent:" (files you opened lately)
+    // and "search:<folder>?<text>" (names containing the text, in every subfolder). The
+    // Trash's folder is listed as a folder, with where each item came from and when.
+    readonly property string trashFiles: (Quickshell.env("XDG_DATA_HOME") || ((Quickshell.env("HOME") || "") + "/.local/share")) + "/Trash/files"
+
+    function isVirtual(path) {
+        return path.startsWith("recent:") || path.startsWith("search:");
+    }
+
+    function searchPath(dir, text) {
+        return "search:" + encodeURIComponent(dir) + "?" + encodeURIComponent(text);
+    }
+
+    function parseSearch(path) {
+        if (!path.startsWith("search:"))
+            return null;
+        const rest = path.substring(7);
+        const q = rest.indexOf("?");
+        return {
+            "dir": decodeURIComponent(q < 0 ? rest : rest.substring(0, q)),
+            "text": q < 0 ? "" : decodeURIComponent(rest.substring(q + 1))
+        };
+    }
+
+    function _fromJson(j) {
+        const slash = j.path.lastIndexOf("/");
+        const e = _entry([j.isDir ? "d" : (j.isSymlink ? "l" : "f"), j.isDir ? "d" : "f", j.size || 0, (j.mtimeMs || 0) / 1000, (j.mtimeMs || 0) / 1000, j.mode || "", "", j.name].join("\t"), slash > 0 ? j.path.substring(0, slash) : "/");
+        if (!e)
+            return null;
+        e.path = j.path;
+        if (j.usedMs)
+            e.usedMs = j.usedMs;
+        return e;
+    }
+
+    function _lastResult(output) {
+        const lines = (output || "").trim().split("\n");
+        try {
+            return JSON.parse(lines[lines.length - 1]).result || null;
+        } catch (e) {
+            return null;
+        }
+    }
+
+    function _listVirtual(path, callback) {
+        const search = parseSearch(path);
+        const command = search ? [opPath, "search", search.dir, search.text] : [opPath, "recent"];
+        Proc.runCommand(null, command, (output, code) => {
+            const entries = [];
+            if (search) {
+                for (const line of (output || "").split("\n")) {
+                    if (!line.startsWith('{"found"'))
+                        continue;
+                    try {
+                        for (const j of JSON.parse(line).found) {
+                            const e = _fromJson(j);
+                            if (e)
+                                entries.push(e);
+                        }
+                    } catch (err) {}
+                }
+            } else {
+                for (const j of (_lastResult(output)?.items || [])) {
+                    const e = _fromJson(j);
+                    if (e)
+                        entries.push(e);
+                }
+            }
+            callback(entries, "");
+        }, 0, 120000);
+    }
+
+    function _annotateTrash(entries, callback) {
+        Proc.runCommand(null, [opPath, "trash-info"], (output, code) => {
+            const byName = {};
+            for (const item of (_lastResult(output)?.items || []))
+                byName[item.name] = item;
+            for (const e of entries) {
+                const info = byName[e.name];
+                if (!info)
+                    continue;
+                e.originalPath = info.original;
+                e.deletedMs = info.deleted ? (Date.parse(info.deleted) || 0) : 0;
+            }
+            callback(entries, "");
+        }, 0);
+    }
+
     function _list(path, callback) {
+        if (isVirtual(path)) {
+            if (!opAvailable) {
+                callback(null, "ENOENT");
+                return;
+            }
+            _listVirtual(path, callback);
+            return;
+        }
+        if (path === trashFiles && opAvailable) {
+            _listFolder(path, (entries, code) => code ? callback(entries, code) : _annotateTrash(entries, callback));
+            return;
+        }
+        _listFolder(path, callback);
+    }
+
+    function _listFolder(path, callback) {
         const script = 'cd -- "$1" 2>/dev/null || { if [ -e "$1" ]; then [ -d "$1" ] && echo @@EACCES || echo @@ENOTDIR; else echo @@ENOENT; fi; exit 0; }; find . -mindepth 1 -maxdepth 1 -printf "$2" 2>/dev/null; exit 0';
         Proc.runCommand(null, ["sh", "-c", script, "files", path, _format], (output, exitCode) => {
             const code = _errorFor(output);
@@ -264,6 +463,10 @@ Singleton {
                 c = a.mtimeMs - b.mtimeMs;
             else if (key === "type")
                 c = a.extension.localeCompare(b.extension);
+            else if (key === "deleted")
+                c = (a.deletedMs || 0) - (b.deletedMs || 0);
+            else if (key === "used")
+                c = (a.usedMs || 0) - (b.usedMs || 0);
             if (c === 0)
                 c = byName(a, b);
             return desc ? -c : c;
@@ -274,8 +477,16 @@ Singleton {
         };
     }
 
-    function _page(all, options) {
+    function _page(all, options, w) {
         const v = _view(all, options);
+        if (w) {
+            w.options = options || {};
+            w.shown = v.shown;
+            w.hidden = v.hidden;
+        }
+        const paged = (options && options.limit) && v.shown.length > (parseInt((options && options.cursor) || "0", 10) || 0) + options.limit;
+        if (w)
+            w.paged = !!paged;
         const start = parseInt((options && options.cursor) || "0", 10) || 0;
         const limit = (options && options.limit) || v.shown.length;
         const end = Math.min(v.shown.length, start + limit);
@@ -284,7 +495,7 @@ Singleton {
             "total": v.shown.length,
             "hidden": v.hidden,
             "cursor": end < v.shown.length ? String(end) : "",
-            "seq": 0
+            "seq": w ? w.seq : 0
         };
     }
 
@@ -297,15 +508,19 @@ Singleton {
                 return;
             }
             const id = "w" + (_nextWatch++);
-            _watches[id] = {
+            const w = {
                 "path": path,
-                "entries": entries
+                "entries": entries,
+                "seq": 0
             };
+            _watches[id] = w;
+            _watchCount++;
+            _follow(path);
             callback(Object.assign({
                 "watchId": id,
-                "watching": false,
-                "pollOnFocus": true
-            }, _page(entries, options)));
+                "watching": watcher.running,
+                "pollOnFocus": !watcher.running
+            }, _page(entries, options, w)));
         });
     }
 
@@ -320,30 +535,34 @@ Singleton {
         const fresh = !(options && options.cursor);
         if (!fresh) {
             if (callback)
-                callback(_page(w.entries, options));
+                callback(_page(w.entries, options, w));
             return;
         }
         _list(w.path, (entries, code) => {
             if (code) {
+                w.seq++;
                 root.watchEvent({
                     "watchId": watchId,
                     "kind": "gone",
-                    "seq": 1
+                    "seq": w.seq
                 });
                 if (callback)
                     callback(_fail(code));
                 return;
             }
-            if (_watches[watchId])
-                _watches[watchId].entries = entries;
+            w.entries = entries;
             if (callback)
-                callback(_page(entries, options));
+                callback(_page(entries, options, w));
         });
     }
 
     function unwatch(watchId) {
-        if (watchId)
-            delete _watches[watchId];
+        const w = watchId ? _watches[watchId] : null;
+        if (!w)
+            return;
+        delete _watches[watchId];
+        _watchCount = Math.max(0, _watchCount - 1);
+        _unfollow(w.path);
     }
 
     function stat(path, callback) {
@@ -392,6 +611,7 @@ Singleton {
 
     function thumbnails(paths, size, watchId, callback) {
         const results = [];
+        const made = [];
         for (const path of paths || []) {
             const dot = path.lastIndexOf(".");
             const ext = dot > 0 ? path.substring(dot + 1).toLowerCase() : "";
@@ -400,10 +620,29 @@ Singleton {
                     "path": path,
                     "thumbnail": path
                 });
+            else if (opAvailable && _thumbExts.includes(ext))
+                made.push(path);
         }
-        callback({
-            "results": results
-        });
+        if (made.length === 0) {
+            callback({
+                "results": results
+            });
+            return;
+        }
+        // PDFs and videos: files-op makes them (in the shared thumbnail cache), a few at a time.
+        Proc.runCommand(null, [opPath, "thumb", size === "large" ? "256" : "128"].concat(made), (output, code) => {
+            const lines = (output || "").trim().split("\n");
+            try {
+                const r = JSON.parse(lines[lines.length - 1]).result;
+                callback({
+                    "results": results.concat(r.results || [])
+                });
+            } catch (e) {
+                callback({
+                    "results": results
+                });
+            }
+        }, 0, 60000);
     }
 
     function mkdir(path, callback) {
