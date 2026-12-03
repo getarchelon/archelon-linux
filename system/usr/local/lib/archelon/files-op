@@ -1,0 +1,979 @@
+#!/usr/bin/env python3
+"""files-op: the work behind Archelon Files, out of the window's process.
+
+Every command prints JSON, one object per line, so the app can show progress as it goes;
+a copy that takes an hour never holds up the window, and closing the window doesn't stop
+it half way. Ending it (SIGTERM) stops at the next block and removes the half-copied file.
+
+  files-op copy DEST SRC...       copy into the folder DEST
+  files-op move DEST SRC...       move into DEST (a rename when it's the same disk)
+      progress  {"progress": {"done", "total", "files", "totalFiles", "current"}}
+      conflict  {"conflict": {...}}, then reads one line: replace | skip | rename | merge,
+                with " all" to answer the rest the same way
+      end       {"result": {"created": [...], "moved": [[from, to]...], "errors": [...]}}
+  files-op put FROM TO [FROM TO...]   move each to exactly TO (undo of a move or rename);
+                                  never over something already there
+  files-op trash PATH...          to the trash: {"result": {"trashed": [[path, trash name]]}}
+  files-op restore NAME...        back from the trash (names in Trash/files)
+  files-op trash-info             what's in the trash: name, where from, when
+  files-op empty-trash
+  files-op delete PATH...         for good
+  files-op compress OUT SRC...    .zip .7z .tar.gz .tar.xz .tar.zst .tar, by OUT's name
+  files-op extract ARCHIVE...     each into a folder beside it
+  files-op du PATH...             files, folders and bytes, counted as it goes
+  files-op apps PATH              the apps that open it, and the default one
+  files-op open-with APP PATH...  open in APP (a desktop file id)
+  files-op set-default APP PATH   make APP the default for files like PATH
+  files-op devices                drives you can mount, eject or open
+  files-op search DIR TEXT [--hidden]   names containing TEXT, under DIR
+  files-op recent                 files you opened lately (recently-used.xbel), newest first
+  files-op thumb SIZE PATH...     thumbnails (freedesktop cache) for PDFs and videos
+  files-op watch                  reads "add DIR" / "del DIR"; prints DIR when it changes
+"""
+import ctypes
+import ctypes.util
+import datetime
+import errno
+import fnmatch
+import hashlib
+import json
+import os
+import select
+import shutil
+import signal
+import stat
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.parse
+
+BLOCK = 4 * 1024 * 1024
+STOP = False
+
+
+def _stop(*_):
+    global STOP
+    STOP = True
+
+
+signal.signal(signal.SIGTERM, _stop)
+signal.signal(signal.SIGINT, _stop)
+
+
+class Cancelled(Exception):
+    pass
+
+
+def say(obj):
+    sys.stdout.write(json.dumps(obj) + "\n")
+    sys.stdout.flush()
+
+
+def home():
+    return os.path.expanduser("~")
+
+
+def data_home():
+    return os.environ.get("XDG_DATA_HOME") or os.path.join(home(), ".local", "share")
+
+
+def trash_dir():
+    return os.path.join(data_home(), "Trash")
+
+
+def uri(path):
+    return "file://" + urllib.parse.quote(os.path.abspath(path))
+
+
+def lexists(p):
+    return os.path.lexists(p)
+
+
+def unique(path, label=None):
+    """path, or "name (2).ext" ... when it's taken. label: "copy" gives "name (copy).ext"."""
+    if not lexists(path):
+        return path
+    d, base = os.path.split(path)
+    stem, ext = split_ext(base)
+    n = 1
+    while True:
+        tag = (label if n == 1 else f"{label} {n}") if label else str(n + 1)
+        cand = os.path.join(d, f"{stem} ({tag}){ext}")
+        if not lexists(cand):
+            return cand
+        n += 1
+
+
+def split_ext(name):
+    low = name.lower()
+    for compound in (".tar.gz", ".tar.xz", ".tar.zst", ".tar.bz2"):
+        if low.endswith(compound) and len(name) > len(compound):
+            return name[: -len(compound)], name[-len(compound):]
+    stem, ext = os.path.splitext(name)
+    if not stem:
+        return name, ""
+    return stem, ext
+
+
+def describe(p):
+    try:
+        st = os.lstat(p)
+    except OSError:
+        return {"path": p}
+    return {"path": p, "name": os.path.basename(p), "isDir": stat.S_ISDIR(st.st_mode),
+            "size": st.st_size, "mtimeMs": int(st.st_mtime * 1000)}
+
+
+# ---------------------------------------------------------------- copy and move
+class Transfer:
+    def __init__(self, move):
+        self.move = move
+        self.done = 0
+        self.total = 0
+        self.files = 0
+        self.total_files = 0
+        self.current = ""
+        self.last = 0.0
+        self.answer_all = None
+        self.created = []
+        self.moved = []
+        self.errors = []
+
+    def tick(self, force=False):
+        now = time.monotonic()
+        if force or now - self.last > 0.1:
+            self.last = now
+            say({"progress": {"done": self.done, "total": self.total, "files": self.files,
+                              "totalFiles": self.total_files, "current": self.current}})
+
+    def check(self):
+        if STOP:
+            raise Cancelled()
+
+    def ask(self, src, dest):
+        if self.answer_all:
+            return self.answer_all
+        say({"conflict": {"source": describe(src), "target": describe(dest)}})
+        line = sys.stdin.readline()
+        if not line:
+            raise Cancelled()
+        words = line.split()
+        choice = words[0] if words else "skip"
+        if choice == "cancel":
+            raise Cancelled()
+        if len(words) > 1 and words[1] == "all":
+            self.answer_all = choice
+        return choice
+
+    def measure(self, paths):
+        for p in paths:
+            self.check()
+            try:
+                st = os.lstat(p)
+            except OSError:
+                continue
+            if stat.S_ISDIR(st.st_mode):
+                for root, dirs, files in os.walk(p):
+                    self.check()
+                    for f in files:
+                        try:
+                            self.total += os.lstat(os.path.join(root, f)).st_size
+                        except OSError:
+                            pass
+                        self.total_files += 1
+            else:
+                self.total += st.st_size
+                self.total_files += 1
+
+    def copy_file(self, src, dest):
+        self.current = os.path.basename(src)
+        st = os.lstat(src)
+        if stat.S_ISLNK(st.st_mode):
+            os.symlink(os.readlink(src), dest)
+            self.done += st.st_size
+            self.files += 1
+            return
+        if not stat.S_ISREG(st.st_mode):
+            raise OSError(errno.EINVAL, "not a regular file")
+        ok = False
+        try:
+            with open(src, "rb") as fi, open(dest, "xb") as fo:
+                while True:
+                    self.check()
+                    buf = fi.read(BLOCK)
+                    if not buf:
+                        break
+                    fo.write(buf)
+                    self.done += len(buf)
+                    self.tick()
+            shutil.copystat(src, dest, follow_symlinks=False)
+            ok = True
+        finally:
+            if not ok:
+                try:
+                    os.unlink(dest)
+                except OSError:
+                    pass
+        self.files += 1
+
+    def copy_tree(self, src, dest, merge=False):
+        if not merge:
+            os.mkdir(dest)
+        for entry in sorted(os.scandir(src), key=lambda e: e.name):
+            self.check()
+            s, d = entry.path, os.path.join(dest, entry.name)
+            self.place(s, d, top=False)
+        try:
+            shutil.copystat(src, dest)
+        except OSError:
+            pass
+
+    def place(self, src, dest, top=True):
+        """Copy or move src to the path dest, settling a clash first."""
+        merge = False
+        if lexists(dest):
+            if os.path.realpath(src) == os.path.realpath(dest):
+                if self.move:
+                    return
+                dest = unique(dest, "copy")
+            else:
+                choice = self.ask(src, dest)
+                if choice == "skip":
+                    self.skip(src)
+                    return
+                if choice == "rename":
+                    dest = unique(dest)
+                elif choice == "merge" and os.path.isdir(src) and not os.path.islink(src) \
+                        and os.path.isdir(dest) and not os.path.islink(dest):
+                    merge = True
+                else:   # replace
+                    remove(dest)
+        try:
+            if self.move and not merge:
+                try:
+                    os.rename(src, dest)
+                    if top:
+                        self.moved.append([src, dest])
+                    self.files += 1
+                    self.tick()
+                    return
+                except OSError as e:
+                    if e.errno != errno.EXDEV:
+                        raise
+            if os.path.isdir(src) and not os.path.islink(src):
+                self.copy_tree(src, dest, merge)
+            else:
+                self.copy_file(src, dest)
+            if top and not merge:
+                self.created.append(dest)
+            if self.move:
+                if top:
+                    self.moved.append([src, dest])
+                if os.path.isdir(src) and not os.path.islink(src):
+                    # Its contents went one by one; anything skipped or failed stays.
+                    try:
+                        os.rmdir(src)
+                    except OSError:
+                        pass
+                else:
+                    os.unlink(src)
+        except Cancelled:
+            raise
+        except OSError as e:
+            self.errors.append({"path": src, "error": e.strerror or str(e), "code": errno.errorcode.get(e.errno, "EIO")})
+
+    def size_of(self, src):
+        try:
+            st = os.lstat(src)
+        except OSError:
+            return 0, 0
+        if not stat.S_ISDIR(st.st_mode):
+            return st.st_size, 1
+        size = count = 0
+        for root, _, files in os.walk(src):
+            for f in files:
+                try:
+                    size += os.lstat(os.path.join(root, f)).st_size
+                except OSError:
+                    pass
+                count += 1
+        return size, count
+
+    def skip(self, src):
+        size, count = self.size_of(src)
+        self.done += size
+        self.files += count
+        self.tick()
+
+
+def remove(p):
+    if os.path.isdir(p) and not os.path.islink(p):
+        shutil.rmtree(p)
+    else:
+        os.unlink(p)
+
+
+def cmd_transfer(move, dest, sources):
+    t = Transfer(move)
+    try:
+        if not os.path.isdir(dest):
+            raise OSError(errno.ENOTDIR, f"{dest} is not a folder")
+        real_dest = os.path.realpath(dest)
+        for s in sources:
+            rs = os.path.realpath(s)
+            if os.path.isdir(s) and (real_dest == rs or real_dest.startswith(rs + os.sep)):
+                t.errors.append({"path": s, "error": "A folder can't go inside itself", "code": "EINVAL"})
+        sources = [s for s in sources if not any(e["path"] == s for e in t.errors)]
+        same_disk_move = move and all(os.lstat(s).st_dev == os.stat(dest).st_dev for s in sources if lexists(s))
+        if not same_disk_move:
+            t.measure(sources)
+        t.tick(True)
+        for s in sources:
+            t.check()
+            t.place(s, os.path.join(dest, os.path.basename(s.rstrip("/"))))
+        t.tick(True)
+        cancelled = False
+    except Cancelled:
+        cancelled = True
+    except OSError as e:
+        t.errors.append({"path": dest, "error": e.strerror or str(e), "code": errno.errorcode.get(e.errno, "EIO")})
+        cancelled = False
+    say({"result": {"created": t.created, "moved": t.moved, "errors": t.errors, "cancelled": cancelled}})
+
+
+def cmd_put(args):
+    moved, errors = [], []
+    for src, dest in zip(args[0::2], args[1::2]):
+        try:
+            if lexists(dest):
+                raise OSError(errno.EEXIST, "Something is already there")
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            try:
+                os.rename(src, dest)
+            except OSError as e:
+                if e.errno != errno.EXDEV:
+                    raise
+                shutil.move(src, dest)
+            moved.append([src, dest])
+        except OSError as e:
+            errors.append({"path": src, "error": e.strerror or str(e), "code": errno.errorcode.get(e.errno, "EIO")})
+    say({"result": {"moved": moved, "errors": errors}})
+
+
+# ---------------------------------------------------------------- trash
+def trash_one(p, files, info):
+    """To the home trash when it's on the same disk (so it can be put back), else gio."""
+    ap = os.path.abspath(p)
+    try:
+        same = os.lstat(ap).st_dev == os.stat(trash_dir()).st_dev
+    except OSError:
+        same = False
+    if not same:
+        r = subprocess.run(["gio", "trash", "--", ap], capture_output=True, text=True)
+        if r.returncode != 0:
+            raise OSError(errno.EACCES, (r.stderr or "couldn't move to the trash").strip())
+        return None
+    base = os.path.basename(ap.rstrip("/")) or "file"
+    stem, ext = split_ext(base)
+    n = 1
+    while True:
+        name = base if n == 1 else f"{stem}.{n}{ext}"
+        info_path = os.path.join(info, name + ".trashinfo")
+        try:
+            fd = os.open(info_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except FileExistsError:
+            n += 1
+            continue
+        if lexists(os.path.join(files, name)):
+            os.close(fd)
+            os.unlink(info_path)
+            n += 1
+            continue
+        break
+    when = datetime.datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
+    with os.fdopen(fd, "w") as f:
+        f.write(f"[Trash Info]\nPath={urllib.parse.quote(ap)}\nDeletionDate={when}\n")
+    try:
+        os.rename(ap, os.path.join(files, name))
+    except OSError:
+        os.unlink(info_path)
+        raise
+    return name
+
+
+def cmd_trash(paths):
+    files, info = os.path.join(trash_dir(), "files"), os.path.join(trash_dir(), "info")
+    os.makedirs(files, exist_ok=True)
+    os.makedirs(info, exist_ok=True)
+    trashed, errors = [], []
+    for p in paths:
+        try:
+            trashed.append([p, trash_one(p, files, info)])
+        except OSError as e:
+            errors.append({"path": p, "error": e.strerror or str(e), "code": errno.errorcode.get(e.errno, "EACCES")})
+    say({"result": {"trashed": trashed, "errors": errors}})
+
+
+def read_info(name):
+    try:
+        with open(os.path.join(trash_dir(), "info", name + ".trashinfo")) as f:
+            text = f.read()
+    except OSError:
+        return None, ""
+    path, when = None, ""
+    for line in text.splitlines():
+        if line.startswith("Path="):
+            path = urllib.parse.unquote(line[5:])
+        elif line.startswith("DeletionDate="):
+            when = line[13:]
+    return path, when
+
+
+def cmd_restore(names):
+    restored, errors = [], []
+    for name in names:
+        name = os.path.basename(name.rstrip("/"))
+        original, _ = read_info(name)
+        src = os.path.join(trash_dir(), "files", name)
+        if not original:
+            errors.append({"path": src, "error": "Where it came from isn't known", "code": "ENOENT"})
+            continue
+        try:
+            os.makedirs(os.path.dirname(original), exist_ok=True)
+            dest = unique(original)
+            os.rename(src, dest)
+            os.unlink(os.path.join(trash_dir(), "info", name + ".trashinfo"))
+            restored.append([name, dest])
+        except OSError as e:
+            errors.append({"path": src, "error": e.strerror or str(e), "code": errno.errorcode.get(e.errno, "EIO")})
+    say({"result": {"restored": restored, "errors": errors}})
+
+
+def cmd_trash_info():
+    out = []
+    files = os.path.join(trash_dir(), "files")
+    try:
+        names = os.listdir(files)
+    except OSError:
+        names = []
+    for name in names:
+        original, when = read_info(name)
+        out.append({"name": name, "path": os.path.join(files, name), "original": original or "", "deleted": when})
+    say({"result": {"items": out, "dir": files}})
+
+
+def cmd_empty_trash():
+    errors = []
+    for sub in ("files", "info", "expunged"):
+        d = os.path.join(trash_dir(), sub)
+        if not os.path.isdir(d):
+            continue
+        for name in os.listdir(d):
+            try:
+                remove(os.path.join(d, name))
+            except OSError as e:
+                errors.append({"path": name, "error": e.strerror or str(e), "code": "EACCES"})
+    try:
+        os.unlink(os.path.join(trash_dir(), "directorysizes"))
+    except OSError:
+        pass
+    subprocess.run(["gio", "trash", "--empty"], capture_output=True)   # other disks' trash
+    say({"result": {"errors": errors}})
+
+
+def cmd_delete(paths):
+    errors, deleted = [], []
+    for i, p in enumerate(paths):
+        if STOP:
+            break
+        say({"progress": {"files": i, "totalFiles": len(paths), "current": os.path.basename(p)}})
+        try:
+            remove(p)
+            if p.startswith(os.path.join(trash_dir(), "files") + os.sep):
+                try:
+                    os.unlink(os.path.join(trash_dir(), "info", os.path.basename(p) + ".trashinfo"))
+                except OSError:
+                    pass
+            deleted.append(p)
+        except OSError as e:
+            errors.append({"path": p, "error": e.strerror or str(e), "code": errno.errorcode.get(e.errno, "EACCES")})
+    say({"result": {"deleted": deleted, "errors": errors}})
+
+
+# ---------------------------------------------------------------- archives
+ARCHIVES = (".zip", ".7z", ".tar", ".tar.gz", ".tgz", ".tar.xz", ".txz", ".tar.zst", ".tar.bz2",
+            ".tbz2", ".rar", ".iso", ".cpio", ".xz", ".gz", ".zst", ".bz2", ".deb", ".rpm")
+
+
+def run_streaming(cmd, cwd=None):
+    proc = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    n = 0
+    last = 0.0
+    for line in proc.stdout:
+        if STOP:
+            proc.terminate()
+            break
+        n += 1
+        now = time.monotonic()
+        if now - last > 0.1:
+            last = now
+            say({"progress": {"files": n, "current": line.strip().split("/")[-1]}})
+    err = proc.stderr.read()
+    proc.wait()
+    return proc.returncode, err
+
+
+def cmd_compress(out, sources):
+    out = unique(os.path.abspath(out))
+    cwd = os.path.dirname(os.path.abspath(sources[0]))
+    names = [os.path.relpath(os.path.abspath(s), cwd) for s in sources]
+    code, err = run_streaming(["bsdtar", "-a", "-cvf", out, "--"] + names, cwd=cwd)
+    if STOP or code != 0:
+        try:
+            os.unlink(out)
+        except OSError:
+            pass
+        errors = [] if STOP else [{"path": out, "error": (err.strip().splitlines() or ["couldn't compress"])[-1], "code": "EIO"}]
+        say({"result": {"created": [], "errors": errors, "cancelled": STOP}})
+        return
+    say({"result": {"created": [out], "errors": []}})
+
+
+def cmd_extract(archives):
+    created, errors = [], []
+    for a in archives:
+        if STOP:
+            break
+        a = os.path.abspath(a)
+        parent = os.path.dirname(a)
+        stem, _ = split_ext(os.path.basename(a))
+        tmp = tempfile.mkdtemp(prefix=".extracting-", dir=parent)
+        code, err = run_streaming(["bsdtar", "-xvf", a, "-C", tmp], cwd=parent)
+        if STOP or code != 0:
+            shutil.rmtree(tmp, ignore_errors=True)
+            if not STOP:
+                errors.append({"path": a, "error": (err.strip().splitlines() or ["couldn't extract"])[-1], "code": "EIO"})
+            continue
+        inside = os.listdir(tmp)
+        if len(inside) == 1:
+            dest = unique(os.path.join(parent, inside[0]))
+            os.rename(os.path.join(tmp, inside[0]), dest)
+            os.rmdir(tmp)
+        else:
+            dest = unique(os.path.join(parent, stem))
+            os.rename(tmp, dest)
+        created.append(dest)
+    say({"result": {"created": created, "errors": errors, "cancelled": STOP}})
+
+
+# ---------------------------------------------------------------- properties
+def cmd_du(paths):
+    files = dirs = size = 0
+    last = 0.0
+    for p in paths:
+        try:
+            st = os.lstat(p)
+        except OSError:
+            continue
+        if not stat.S_ISDIR(st.st_mode):
+            files += 1
+            size += st.st_size
+            continue
+        for root, ds, fs in os.walk(p):
+            if STOP:
+                break
+            dirs += len(ds)
+            for f in fs:
+                try:
+                    size += os.lstat(os.path.join(root, f)).st_size
+                except OSError:
+                    pass
+                files += 1
+            now = time.monotonic()
+            if now - last > 0.15:
+                last = now
+                say({"progress": {"files": files, "dirs": dirs, "bytes": size}})
+    free = total = 0
+    try:
+        sv = os.statvfs(paths[0] if os.path.isdir(paths[0]) else os.path.dirname(paths[0]) or "/")
+        free, total = sv.f_bavail * sv.f_frsize, sv.f_blocks * sv.f_frsize
+    except OSError:
+        pass
+    say({"result": {"files": files, "dirs": dirs, "bytes": size, "free": free, "capacity": total}})
+
+
+# ---------------------------------------------------------------- apps
+def app_dirs():
+    dirs = [os.path.join(data_home(), "applications")]
+    for d in (os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share").split(":"):
+        if d:
+            dirs.append(os.path.join(d, "applications"))
+    return dirs
+
+
+def read_desktop(path):
+    entry, section = {}, None
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                line = line.strip()
+                if line.startswith("["):
+                    section = line
+                    continue
+                if section != "[Desktop Entry]" or "=" not in line:
+                    continue
+                k, v = line.split("=", 1)
+                entry.setdefault(k.strip(), v.strip())
+    except OSError:
+        return None
+    return entry
+
+
+def all_apps():
+    seen = {}
+    for d in app_dirs():
+        if not os.path.isdir(d):
+            continue
+        for root, _, files in os.walk(d):
+            for f in files:
+                if not f.endswith(".desktop"):
+                    continue
+                rel = os.path.relpath(os.path.join(root, f), d)
+                app_id = rel.replace(os.sep, "-")
+                if app_id in seen:
+                    continue
+                e = read_desktop(os.path.join(root, f))
+                if e is None:
+                    continue
+                seen[app_id] = (os.path.join(root, f), e)
+    return seen
+
+
+def mime_of(path):
+    if os.path.isdir(path):
+        return "inode/directory"
+    r = subprocess.run(["xdg-mime", "query", "filetype", path], capture_output=True, text=True)
+    m = r.stdout.strip().split(";")[0]
+    if not m:
+        r = subprocess.run(["file", "--mime-type", "-b", path], capture_output=True, text=True)
+        m = r.stdout.strip()
+    return m or "application/octet-stream"
+
+
+def cmd_apps(path):
+    mime = mime_of(path)
+    r = subprocess.run(["xdg-mime", "query", "default", mime], capture_output=True, text=True)
+    default = r.stdout.strip()
+    family = mime.split("/")[0] + "/*"
+    apps, others = [], []
+    for app_id, (_, e) in sorted(all_apps().items(), key=lambda kv: kv[1][1].get("Name", kv[0]).lower()):
+        if e.get("Type") != "Application" or e.get("NoDisplay") == "true" or e.get("Hidden") == "true":
+            continue
+        if "Exec" not in e:
+            continue
+        mimes = [m for m in e.get("MimeType", "").split(";") if m]
+        item = {"id": app_id, "name": e.get("Name", app_id), "icon": e.get("Icon", ""),
+                "default": app_id == default}
+        if mime in mimes or family in mimes or (mime.startswith("text/") and "text/plain" in mimes):
+            apps.append(item)
+        else:
+            others.append(item)
+    apps.sort(key=lambda a: (not a["default"], a["name"].lower()))
+    say({"result": {"mime": mime, "default": default, "apps": apps, "others": others}})
+
+
+def cmd_open_with(app_id, paths):
+    found = all_apps().get(app_id)
+    if not found:
+        say({"result": {"errors": [{"path": app_id, "error": "App not found", "code": "ENOENT"}]}})
+        return
+    subprocess.Popen(["gio", "launch", found[0]] + paths, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                     start_new_session=True)
+    say({"result": {"errors": []}})
+
+
+def cmd_set_default(app_id, path):
+    mime = mime_of(path)
+    r = subprocess.run(["xdg-mime", "default", app_id, mime], capture_output=True, text=True)
+    say({"result": {"mime": mime, "errors": [] if r.returncode == 0 else [{"path": path, "error": r.stderr.strip(), "code": "EIO"}]}})
+
+
+# ---------------------------------------------------------------- devices
+SYSTEM_MOUNTS = ("/", "/boot", "/efi", "/home", "/var", "/usr", "/nix", "/tmp", "[SWAP]")
+
+
+def cmd_devices():
+    r = subprocess.run(["lsblk", "-J", "-b", "-o", "NAME,PATH,LABEL,SIZE,MOUNTPOINT,FSTYPE,RM,HOTPLUG,TYPE,UUID,MODEL,PKNAME"],
+                       capture_output=True, text=True)
+    try:
+        tree = json.loads(r.stdout or "{}").get("blockdevices", [])
+    except ValueError:
+        tree = []
+    out = []
+
+    def walk(nodes, parent=None):
+        for n in nodes:
+            children = n.get("children") or []
+            fs = n.get("fstype")
+            mp = n.get("mountpoint")
+            if fs and fs not in ("swap", "crypto_LUKS", "LVM2_member") and n.get("type") in ("part", "disk", "rom", "crypt", "lvm"):
+                if not (mp and (mp in SYSTEM_MOUNTS or mp.startswith("/boot"))):
+                    removable = bool(n.get("rm") or n.get("hotplug") or (parent and (parent.get("rm") or parent.get("hotplug"))))
+                    size = int(n.get("size") or 0)
+                    label = n.get("label") or (parent or n).get("model") or ""
+                    out.append({"device": n.get("path"), "label": (label or "").strip(), "size": size, "mountpoint": mp or "",
+                                "fstype": fs, "removable": removable, "drive": (parent or n).get("path")})
+            walk(children, n)
+
+    walk(tree)
+    say({"result": {"devices": out}})
+
+
+# ---------------------------------------------------------------- search
+def cmd_search(directory, text, hidden):
+    needle = text.lower()
+    glob = any(c in text for c in "*?[")
+    found = 0
+    batch = []
+    last = time.monotonic()
+    stack = [directory]
+    while stack and not STOP:
+        d = stack.pop()
+        try:
+            it = os.scandir(d)
+        except OSError:
+            continue
+        with it:
+            for e in it:
+                if not hidden and e.name.startswith("."):
+                    continue
+                name = e.name.lower()
+                if (fnmatch.fnmatch(name, needle) if glob else needle in name):
+                    try:
+                        is_dir = e.is_dir(follow_symlinks=False)
+                        st = e.stat(follow_symlinks=False)
+                    except OSError:
+                        continue
+                    batch.append({"path": e.path, "name": e.name, "isDir": is_dir, "size": st.st_size,
+                                  "mtimeMs": int(st.st_mtime * 1000), "mode": oct(st.st_mode & 0o7777)[2:],
+                                  "isSymlink": e.is_symlink()})
+                    found += 1
+                try:
+                    if e.is_dir(follow_symlinks=False):
+                        stack.append(e.path)
+                except OSError:
+                    pass
+                if found >= 5000:
+                    stack = []
+                    break
+        now = time.monotonic()
+        if batch and now - last > 0.15:
+            last = now
+            say({"found": batch})
+            batch = []
+    if batch:
+        say({"found": batch})
+    say({"result": {"count": found, "truncated": found >= 5000}})
+
+
+# ---------------------------------------------------------------- recent files
+def cmd_recent():
+    import xml.etree.ElementTree as ET
+    out, seen = [], set()
+    try:
+        root = ET.parse(os.path.join(data_home(), "recently-used.xbel")).getroot()
+    except (OSError, ET.ParseError):
+        root = None
+    items = []
+    for b in (root.findall("bookmark") if root is not None else []):
+        href = b.get("href", "")
+        if not href.startswith("file://"):
+            continue
+        p = urllib.parse.unquote(href[7:])
+        when = b.get("visited") or b.get("modified") or b.get("added") or ""
+        try:
+            ms = int(datetime.datetime.fromisoformat(when.replace("Z", "+00:00")).timestamp() * 1000)
+        except ValueError:
+            ms = 0
+        items.append((ms, p))
+    for ms, p in sorted(items, reverse=True):
+        if p in seen or len(out) >= 300:
+            continue
+        seen.add(p)
+        try:
+            st = os.stat(p)
+        except OSError:
+            continue
+        out.append({"path": p, "name": os.path.basename(p), "isDir": stat.S_ISDIR(st.st_mode), "size": st.st_size,
+                    "mtimeMs": int(st.st_mtime * 1000), "usedMs": ms, "mode": oct(st.st_mode & 0o7777)[2:]})
+    say({"result": {"items": out}})
+
+
+# ---------------------------------------------------------------- thumbnails
+VIDEO = (".mp4", ".mkv", ".webm", ".mov", ".avi", ".m4v", ".wmv", ".flv", ".mpg", ".mpeg", ".ogv")
+
+
+def thumb_path(path, size):
+    folder = "large" if size > 128 else "normal"
+    cache = os.environ.get("XDG_CACHE_HOME") or os.path.join(home(), ".cache")
+    return os.path.join(cache, "thumbnails", folder, hashlib.md5(uri(path).encode()).hexdigest() + ".png")
+
+
+def make_thumb(path, size):
+    out = thumb_path(path, size)
+    try:
+        mtime = os.stat(path).st_mtime
+    except OSError:
+        return None
+    try:
+        if os.stat(out).st_mtime >= mtime:
+            return out
+    except OSError:
+        pass
+    px = 256 if size > 128 else 128
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    tmp = out + f".{os.getpid()}.png"
+    low = path.lower()
+    try:
+        if low.endswith(".pdf") and shutil.which("pdftoppm"):
+            subprocess.run(["pdftoppm", "-png", "-singlefile", "-f", "1", "-scale-to", str(px), path, tmp[:-4]],
+                           capture_output=True, timeout=20)
+        elif low.endswith(VIDEO) and shutil.which("ffmpegthumbnailer"):
+            subprocess.run(["ffmpegthumbnailer", "-i", path, "-o", tmp, "-s", str(px), "-t", "10%"], capture_output=True, timeout=20)
+        elif low.endswith(VIDEO) and shutil.which("ffmpeg"):
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", "3", "-i", path, "-frames:v", "1",
+                            "-vf", f"scale={px}:{px}:force_original_aspect_ratio=decrease", tmp], capture_output=True, timeout=20)
+        else:
+            return None
+    except (subprocess.TimeoutExpired, OSError):
+        return None
+    if not os.path.exists(tmp):
+        return None
+    os.replace(tmp, out)
+    return out
+
+
+def cmd_thumb(size, paths):
+    results = []
+    for p in paths:
+        if STOP:
+            break
+        t = make_thumb(p, size)
+        if t:
+            results.append({"path": p, "thumbnail": t})
+    say({"result": {"results": results}})
+
+
+# ---------------------------------------------------------------- watching folders
+IN_MODIFY, IN_ATTRIB, IN_CLOSE_WRITE, IN_MOVED_FROM, IN_MOVED_TO, IN_CREATE, IN_DELETE = \
+    0x2, 0x4, 0x8, 0x40, 0x80, 0x100, 0x200
+IN_DELETE_SELF, IN_MOVE_SELF, IN_IGNORED = 0x400, 0x800, 0x8000
+MASK = IN_ATTRIB | IN_CLOSE_WRITE | IN_MOVED_FROM | IN_MOVED_TO | IN_CREATE | IN_DELETE | IN_DELETE_SELF | IN_MOVE_SELF
+
+
+def cmd_watch():
+    libc = ctypes.CDLL(ctypes.util.find_library("c") or "libc.so.6", use_errno=True)
+    fd = libc.inotify_init1(os.O_NONBLOCK | os.O_CLOEXEC)
+    if fd < 0:
+        say({"error": "inotify unavailable"})
+        return
+    by_wd, by_path, dirty = {}, {}, {}
+    stdin = sys.stdin.fileno()
+    os.set_blocking(stdin, False)
+    pending = b""
+    while not STOP:
+        timeout = 0.08 if dirty else None
+        r, _, _ = select.select([fd, stdin], [], [], timeout)
+        if stdin in r:
+            try:
+                chunk = os.read(stdin, 65536)
+            except BlockingIOError:
+                chunk = b""
+            if r and not chunk and stdin in r:
+                break   # the app went away
+            pending += chunk
+            while b"\n" in pending:
+                line, pending = pending.split(b"\n", 1)
+                cmd, _, path = line.decode(errors="replace").partition(" ")
+                if cmd == "add" and path and path not in by_path:
+                    wd = libc.inotify_add_watch(fd, path.encode(), MASK)
+                    if wd >= 0:
+                        by_wd[wd] = path
+                        by_path[path] = wd
+                elif cmd == "del" and path in by_path:
+                    libc.inotify_rm_watch(fd, by_path.pop(path))
+        if fd in r:
+            try:
+                data = os.read(fd, 65536)
+            except BlockingIOError:
+                data = b""
+            i = 0
+            while i + 16 <= len(data):
+                wd, mask, _, length = struct.unpack_from("iIII", data, i)
+                i += 16 + length
+                path = by_wd.get(wd)
+                if path is None:
+                    continue
+                if mask & IN_IGNORED:
+                    by_wd.pop(wd, None)
+                    by_path.pop(path, None)
+                dirty[path] = time.monotonic()
+        now = time.monotonic()
+        for path, at in list(dirty.items()):
+            if now - at >= 0.08:
+                del dirty[path]
+                sys.stdout.write(path + "\n")
+                sys.stdout.flush()
+
+
+def main(argv):
+    if len(argv) < 2:
+        print(__doc__)
+        return 2
+    cmd, args = argv[1], argv[2:]
+    if cmd in ("copy", "move") and len(args) >= 2:
+        cmd_transfer(cmd == "move", args[0], args[1:])
+    elif cmd == "put" and args and len(args) % 2 == 0:
+        cmd_put(args)
+    elif cmd == "trash" and args:
+        cmd_trash(args)
+    elif cmd == "restore" and args:
+        cmd_restore(args)
+    elif cmd == "trash-info":
+        cmd_trash_info()
+    elif cmd == "empty-trash":
+        cmd_empty_trash()
+    elif cmd == "delete" and args:
+        cmd_delete(args)
+    elif cmd == "compress" and len(args) >= 2:
+        cmd_compress(args[0], args[1:])
+    elif cmd == "extract" and args:
+        cmd_extract(args)
+    elif cmd == "du" and args:
+        cmd_du(args)
+    elif cmd == "apps" and len(args) == 1:
+        cmd_apps(args[0])
+    elif cmd == "open-with" and len(args) >= 2:
+        cmd_open_with(args[0], args[1:])
+    elif cmd == "set-default" and len(args) == 2:
+        cmd_set_default(args[0], args[1])
+    elif cmd == "devices":
+        cmd_devices()
+    elif cmd == "search" and len(args) >= 2:
+        cmd_search(args[0], args[1], "--hidden" in args[2:])
+    elif cmd == "recent":
+        cmd_recent()
+    elif cmd == "thumb" and len(args) >= 2:
+        cmd_thumb(int(args[0]), args[1:])
+    elif cmd == "watch":
+        cmd_watch()
+    else:
+        print(__doc__, file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
