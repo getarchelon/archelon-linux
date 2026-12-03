@@ -32,6 +32,10 @@ Singleton {
     }
 
     function _write(rules, cb) {
+        if (HyprlandService.guest) {
+            cb("the shell writes window rules, not this app");
+            return;
+        }
         const text = HyprWindowRules.render(rules);
         Proc.runCommand(null, ["sh", "-c", 'mkdir -p "$(dirname "$1")" && printf "%s" "$2" > "$1.tmp" && mv -f "$1.tmp" "$1"', "sh", path, text], (out, code) => {
             if (code !== 0) {
