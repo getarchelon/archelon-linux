@@ -96,6 +96,7 @@ set_default_browser() {   # set_default_browser [google-chrome|chromium]
   [[ $DRY_RUN = 1 ]] && return 0
   # A brand-new account has no ~/.config yet, and xdg-mime won't create it.
   mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}"
+  browser_system_titlebar "$browser" || warn "$browser is open: its titlebar setting is left as it is"
   if has_cmd xdg-settings; then
     run xdg-settings set default-web-browser "$browser.desktop" || warn "couldn't make $browser the default browser"
   fi
