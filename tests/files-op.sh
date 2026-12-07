@@ -23,6 +23,10 @@ expect() {
 }
 # The last line's "result", or a key of it.
 result() { tail -n1 | python3 -c 'import json,sys; r=json.load(sys.stdin)["result"]; k=sys.argv[1:]; print(json.dumps(r[k[0]] if k else r))' "$@"; }
+# What a folder holds, one name a line, sorted (a glob, not ls: shellcheck SC2012).
+names() { local f; for f in "$1"/*; do [[ -e $f || -L $f ]] && printf '%s\n' "${f##*/}"; done; }
+# How many entries of folder $1 start with $2 (all of them without it, hidden ones too).
+count() { local f; shopt -s nullglob dotglob; f=("$1/${2:-}"*); shopt -u nullglob dotglob; echo "${#f[@]}"; }
 
 S=$TMP/src D=$TMP/dest
 reset() { rm -rf "$S" "$D"; mkdir -p "$S/folder/inner" "$D"; echo one >"$S/a.txt"; echo two >"$S/folder/b.txt"
@@ -40,7 +44,7 @@ echo "== copy into the same folder"
 out=$("$op" copy "$S" "$S/a.txt")
 expect "a copy beside it" "$(cat "$S/a (copy).txt")" "one"
 out=$("$op" copy "$S" "$S/a.txt")
-expect "then a second copy" "$(ls "$S" | grep -c 'a (copy')" "2"
+expect "then a second copy" "$(count "$S" 'a (copy')" "2"
 
 echo "== clashes"
 reset; echo old >"$D/a.txt"
@@ -97,9 +101,9 @@ echo "== trash"
 reset
 out=$("$op" trash "$S/a.txt" "$S/folder")
 T=$XDG_DATA_HOME/Trash
-expect "into the trash, with where it came from" "$(ls "$T/files" | sort | tr '\n' ' ')$(grep -h ^Path= "$T/info/a.txt.trashinfo")" "a.txt folder Path=$S/a.txt"
+expect "into the trash, with where it came from" "$(names "$T/files" | tr '\n' ' ')$(grep -h ^Path= "$T/info/a.txt.trashinfo")" "a.txt folder Path=$S/a.txt"
 echo again >"$S/a.txt"; "$op" trash "$S/a.txt" >/dev/null
-expect "a second one with the same name" "$(ls "$T/files" | sort | tr '\n' ' ')" "a.2.txt a.txt folder "
+expect "a second one with the same name" "$(names "$T/files" | tr '\n' ' ')" "a.2.txt a.txt folder "
 out=$("$op" trash-info)
 expect "lists it" "$(result items <<<"$out" | python3 -c 'import json,sys; print(sorted(i["original"] for i in json.load(sys.stdin)))')" "['$S/a.txt', '$S/a.txt', '$S/folder']"
 out=$("$op" restore a.txt folder)
@@ -107,7 +111,7 @@ expect "puts back" "$(cat "$S/a.txt") $(cat "$S/folder/b.txt")" "one two"
 "$op" restore a.2.txt >/dev/null
 expect "beside one that's back already" "$(cat "$S/a (2).txt")" "again"
 "$op" trash "$S/a.txt" >/dev/null; "$op" empty-trash >/dev/null
-expect "empty" "$(ls -A "$T/files" "$T/info" | grep -vc ':$' | tr -d ' ')" "1"
+expect "empty" "$(count "$T/files") $(count "$T/info")" "0 0"
 expect "  other disks' trash through gio (the stand-in here, never your own)" "$(grep -c 'trash --empty' "$TMP/gio.log")" "1"
 
 echo "== trash: what can't go, names that escape"
@@ -125,7 +129,7 @@ for n in rel dots; do echo planted >"$T/files/$n"; done
 printf '[Trash Info]\nPath=planted-here\nDeletionDate=2026-01-01T00:00:00\n' >"$T/info/rel.trashinfo"
 printf '[Trash Info]\nPath=%s/x/../../escaped\nDeletionDate=2026-01-01T00:00:00\n' "$S" >"$T/info/dots.trashinfo"
 out=$(cd "$S" && "$op" restore rel dots)
-expect "restore: a relative or '..' Path= goes nowhere" "$(result errors <<<"$out" | grep -o EINVAL | wc -l | tr -d ' ') $(ls "$S" | grep -c planted) $([[ -e $TMP/escaped ]] && echo escaped || echo stayed)" "2 0 stayed"
+expect "restore: a relative or '..' Path= goes nowhere" "$(result errors <<<"$out" | grep -o EINVAL | wc -l | tr -d ' ') $(count "$S" planted) $([[ -e $TMP/escaped ]] && echo escaped || echo stayed)" "2 0 stayed"
 "$op" empty-trash >/dev/null
 
 echo "== delete"
@@ -214,12 +218,12 @@ PY
   out=$("$op" extract "$A/climb.tar" "$A/climb.zip")
   expect "climbing out, absolute, hard links out: refused" "$(result errors <<<"$out" | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))') $(result created <<<"$out")" "2 []"
   expect "  and says why (bsdtar's reason, not its last line)" "$(result errors <<<"$out" | python3 -c 'import json,sys; print(all(": " in e["error"] for e in json.load(sys.stdin)))')" "True"
-  expect "  nothing written outside, nothing left behind" "$(ls "$TMP" | grep -c climbed)$([[ -e /tmp/files-op-abs.txt ]] && echo ' abs') $(cat "$V/v.txt") $(leftovers)" "0 secret 0"
+  expect "  nothing written outside, nothing left behind" "$(( $(count "$TMP" climbed) + $(count "$TMP" zipclimbed) ))$([[ -e /tmp/files-op-abs.txt ]] && echo ' abs') $(cat "$V/v.txt") $(leftovers)" "0 secret 0"
   out=$("$op" extract "$A/through.tar")
   expect "never through a link" "$(cat "$V/v.txt") $(result created <<<"$out") $(leftovers)" "secret [] 0"
   out=$("$op" extract "$A/links.tar")
   P=$A/pkg
-  expect "links leading out are taken out" "$(cd "$P" && ls | sort | tr '\n' ' ')" "dot hard in ok.txt "
+  expect "links leading out are taken out" "$(names "$P" | tr '\n' ' ')" "dot hard in ok.txt "
   expect "  links inside stay, and work" "$(cat "$P/in") $(cat "$P/hard")" "fine fine"
   expect "  and it says what it left out" "$(result errors <<<"$out" | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["error"])')" "Left out 4 links leading outside it, 1 device files or pipes"
   out=$("$op" extract "$A/ro.tar")
@@ -228,7 +232,7 @@ PY
   out=$(FILES_OP_EXTRACT_MAX_BYTES=1000000 "$op" extract "$A/locked.tar")
   expect "too big inside a folder it can't enter: still cleaned up" "$(result errors <<<"$out" | grep -c EFBIG) $(leftovers)" "1 0"
   out=$(FILES_OP_EXTRACT_MAX_BYTES=1000000 "$op" extract "$A/bomb.zip")
-  expect "a zip bomb: stopped at the size limit" "$(result errors <<<"$out" | grep -c EFBIG) $(result created <<<"$out") $(leftovers) $(ls "$A" | grep -c zeros)" "1 [] 0 0"
+  expect "a zip bomb: stopped at the size limit" "$(result errors <<<"$out" | grep -c EFBIG) $(result created <<<"$out") $(leftovers) $(count "$A" zeros)" "1 [] 0 0"
   out=$(FILES_OP_EXTRACT_MAX_ENTRIES=50 "$op" extract "$A/many.zip")
   expect "  at the file count" "$(result errors <<<"$out" | grep -c 'too many') $(result created <<<"$out") $(leftovers)" "1 [] 0"
   out=$(FILES_OP_EXTRACT_MAX_DEPTH=20 "$op" extract "$A/deep.zip")
@@ -253,7 +257,7 @@ PY
   if kill -0 $pid 2>/dev/null; then kill $pid; fi; wait $pid 2>/dev/null
   expect "thousands of files don't fill bsdtar's pipe" "$(result created <"$TMP/c.out")" "[\"$D/many.zip\"]"
   out=$("$op" extract "$D/many.zip")
-  expect "  and come back" "$(ls "$D/many" | wc -l | tr -d ' ') $(grep -c progress <<<"$out" | awk '{print ($1 > 0)}')" "6000 1"
+  expect "  and come back" "$(count "$D/many") $(grep -c progress <<<"$out" | awk '{print ($1 > 0)}')" "6000 1"
 else
   echo "  skip  no bsdtar"
 fi

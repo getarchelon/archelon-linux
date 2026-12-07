@@ -98,11 +98,26 @@ setup_firewall() {
   info "firewall: on (incoming blocked, outgoing allowed)"
 }
 
+# The login screen: Archelon Shell's (shell/src/greeter.qml) in a bare Hyprland, started by
+# archelon-greeter, with tuigreet as the fallback. The boot splash stays up until it draws.
+install_greeter() {
+  backup_root_file /etc/greetd/config.toml
+  install_root_file system/etc/greetd/config.toml /etc/greetd/config.toml
+  install_root_file system/usr/local/bin/archelon-greeter /usr/local/bin/archelon-greeter 755
+  install_root_file system/usr/local/lib/archelon/greeter-folders /usr/local/lib/archelon/greeter-folders 755
+  install_root_file system/etc/tmpfiles.d/archelon-greeter.conf /etc/tmpfiles.d/archelon-greeter.conf
+  install_root_file system/etc/systemd/system/plymouth-quit.service.d/archelon-retain-splash.conf \
+    /etc/systemd/system/plymouth-quit.service.d/archelon-retain-splash.conf
+  [[ $DRY_RUN = 1 ]] && return 0
+  as_root systemd-tmpfiles --create /etc/tmpfiles.d/archelon-greeter.conf || true
+  as_root /usr/local/lib/archelon/greeter-folders || true
+  as_root systemctl daemon-reload || true
+}
+
 install_system() {
   step "System"
   install_root_file system/usr/local/bin/hypr-session /usr/local/bin/hypr-session 755
-  backup_root_file /etc/greetd/config.toml
-  install_root_file system/etc/greetd/config.toml /etc/greetd/config.toml
+  install_greeter
   # Unlock the gnome-keyring login keyring with the login password.
   backup_root_file /etc/pam.d/greetd
   install_root_file system/etc/pam.d/greetd /etc/pam.d/greetd

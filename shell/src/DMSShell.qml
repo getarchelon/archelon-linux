@@ -69,6 +69,9 @@ Item {
         id: lock
     }
 
+    // The login screen's copy of your wallpaper, colour and picture.
+    GreeterLook {}
+
     Variants {
         model: ShellLayout.realScreens
 

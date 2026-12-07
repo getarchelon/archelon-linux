@@ -1,9 +1,10 @@
 pragma Singleton
 pragma ComponentBehavior: Bound
 
-// DMS's own login screen (dms-greeter) isn't used on Archelon: greetd runs tuigreet
-// (/etc/greetd/config.toml). This keeps the names the lock-screen and user settings ask
-// about, always "not available", so their login-screen extras stay hidden.
+// DMS's login-screen sync (dms-greeter) isn't used on Archelon: the login screen is
+// Archelon's own (greeter.qml, started by archelon-greeter), and your look reaches it
+// through Modules/ArchelonLock/GreeterLook.qml. This keeps the names the lock-screen and
+// user settings ask about, always "not available", so DMS's login-screen extras stay hidden.
 
 import QtQuick
 import Quickshell

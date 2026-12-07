@@ -1,0 +1,73 @@
+#!/bin/sh
+# Archelon's login screen, started by greetd (/etc/greetd/config.toml) as the greeter user.
+#
+# A bare Hyprland (shell/src/Greeter/hyprland.lua) shows Archelon Shell's login screen
+# (shell/src/greeter.qml). If it can't start, or ends without starting a session, the
+# text login (tuigreet) takes over: there is always a way in.
+#
+# Logs: /var/cache/archelon-greeter/greeter.log (the login screen) and hyprland.log.
+
+shell_dir=${ARCHELON_GREETER_SHELL:-/usr/share/archelon/shell}
+cache=/var/cache/archelon-greeter
+
+text_login() {
+  exec tuigreet --time --time-format '%A %-d %B   %H:%M' --remember --remember-session \
+    --asterisks --greeting 'Archelon' --width 56 --window-padding 3 --container-padding 3 \
+    --prompt-padding 1 \
+    --theme 'border=darkgray;title=gray;greet=white;prompt=gray;input=white;time=gray;action=darkgray;button=gray;container=black' \
+    --cmd /usr/local/bin/hypr-session
+}
+
+if [ ! -f "$shell_dir/greeter.qml" ] || [ ! -f "$shell_dir/Greeter/hyprland.lua" ] ||
+  ! command -v Hyprland >/dev/null || ! command -v quickshell >/dev/null; then
+  text_login
+fi
+[ -e /etc/archelon/text-login ] && text_login   # touch it to always use the text login
+
+# Somewhere to write: the greeter user's home is /.
+if [ -z "$XDG_RUNTIME_DIR" ] || [ ! -w "$XDG_RUNTIME_DIR" ]; then
+  XDG_RUNTIME_DIR=$(mktemp -d) || text_login
+  export XDG_RUNTIME_DIR
+fi
+[ -w "$cache" ] || cache=$XDG_RUNTIME_DIR/archelon-greeter
+mkdir -p "$cache/cache" "$cache/state" "$cache/data" "$XDG_RUNTIME_DIR/greeter-config" 2>/dev/null
+export HOME="$cache" XDG_CACHE_HOME="$cache/cache" XDG_STATE_HOME="$cache/state" \
+  XDG_DATA_HOME="$cache/data" XDG_CONFIG_HOME="$XDG_RUNTIME_DIR/greeter-config"
+
+# The keyboard layout the machine was set up with, as Hyprland names it: X11's if set
+# (localectl set-x11-keymap), otherwise the console's (KEYMAP in /etc/vconsole.conf).
+layout="" variant=""
+if [ -f /etc/X11/xorg.conf.d/00-keyboard.conf ]; then
+  layout=$(sed -n 's/.*"XkbLayout"[[:space:]]*"\([^"]*\)".*/\1/p' /etc/X11/xorg.conf.d/00-keyboard.conf | head -1)
+  variant=$(sed -n 's/.*"XkbVariant"[[:space:]]*"\([^"]*\)".*/\1/p' /etc/X11/xorg.conf.d/00-keyboard.conf | head -1)
+fi
+if [ -z "$layout" ] && [ -f /etc/vconsole.conf ]; then
+  keymap=$(sed -n 's/^KEYMAP=["]*\([^"]*\)["]*$/\1/p' /etc/vconsole.conf | head -1)
+  case $keymap in
+    uk|uk-*) layout=gb ;;
+    de-latin1*|de-nodeadkeys*) layout=de ;;
+    fr-latin*|fr-pc) layout=fr ;;
+    dvorak) layout=us variant=dvorak ;;
+    colemak) layout=us variant=colemak ;;
+    ?*) layout=${keymap%%-*} ;;
+  esac
+fi
+export ARCHELON_GREETER_LAYOUT="${layout:-us}" ARCHELON_GREETER_VARIANT="$variant"
+
+# A virtual GPU has no hardware cursor (as hypr-session).
+systemd-detect-virt -q && export HYPRLAND_NO_HW_CURSOR=1
+
+mark=$XDG_RUNTIME_DIR/archelon-greeter-launched
+rm -f "$mark"
+export ARCHELON_GREETER_MARK="$mark"
+export ARCHELON_GREETER_QML="$shell_dir/greeter.qml"
+export ARCHELON_GREETER_LOG="$cache/greeter.log"
+
+Hyprland -c "$shell_dir/Greeter/hyprland.lua" >"$cache/hyprland.log" 2>&1
+
+# Logged in: greetd starts the session now.
+[ -s "$mark" ] && exit 0
+# Restarting or shutting down from the login screen: nothing more to show.
+case $(systemctl is-system-running 2>/dev/null) in stopping) exit 0 ;; esac
+echo "archelon-greeter: the login screen ended without a session; using the text login" >&2
+text_login
