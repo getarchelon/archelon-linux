@@ -129,17 +129,29 @@ def error_of(path, e, default="EIO"):
 
 
 def protected(p):
-    """/, your home folder or a mount point: never deleted or trashed whole. (A link to one is
-    only a link, and goes.)"""
+    """/, your home folder, a folder it is in (/home) or a mount point: never deleted or
+    trashed whole. (A link to one is only a link, and goes.)"""
     if os.path.islink(p):
         return False
     ap = os.path.abspath(p)
     if ap == "/" or os.path.ismount(ap):
         return True
     try:
-        return os.path.samefile(ap, home())
+        if os.path.samefile(ap, home()):
+            return True
     except OSError:
-        return False
+        pass
+    real, real_home = os.path.realpath(ap), os.path.realpath(home())
+    return os.path.commonpath([real, real_home]) == real
+
+
+def env_number(name, default, cast=int):
+    """A positive number from the environment, or default when unset or not one."""
+    try:
+        value = cast(os.environ.get(name) or default)
+    except ValueError:
+        return default
+    return value if value > 0 else default
 
 
 _libc = None
@@ -583,6 +595,24 @@ ARCHIVES = (".zip", ".7z", ".tar", ".tar.gz", ".tgz", ".tar.xz", ".txz", ".tar.z
             ".tbz2", ".rar", ".iso", ".cpio", ".xz", ".gz", ".zst", ".bz2", ".deb", ".rpm")
 
 
+# What went wrong, in bsdtar's words: "bsdtar: ..." for the archive, "x name: reason" for
+# an entry. A reason is libarchive's, so a name holding ": " ("x Meeting: notes.txt", a
+# plain progress line) isn't taken for one.
+TAR_NOTES = ("Error exit delayed", "Removing leading")
+TAR_REASON = re.compile(
+    r": (Path contains|Hard-?link|Can't|Cannot|Could not|Couldn't|Refusing|Write failed|"
+    r"Truncated|Damaged|Invalid|Unsupported|Encrypted|Failed|Attempt|Error|Symlink|"
+    r"No such file|Permission denied|Operation not permitted|Disk quota|No space)")
+
+
+def is_tar_error(line):
+    if any(note in line for note in TAR_NOTES):
+        return False
+    if line.startswith("bsdtar: "):
+        return True
+    return line[:2] in ("x ", "a ") and TAR_REASON.search(line[2:]) is not None
+
+
 def run_streaming(cmd, cwd=None, on_entry=None, watchdog=None):
     """Runs bsdtar -v, showing each entry as progress. Its names and its errors both come on
     stderr: read as one stream, so a long listing never fills a pipe nobody reads.
@@ -617,8 +647,7 @@ def run_streaming(cmd, cwd=None, on_entry=None, watchdog=None):
         if STOP:
             proc.terminate()
             break
-        # What went wrong: "x name: reason" for an entry, "bsdtar: ..." for the rest.
-        if ": " in line and "Error exit delayed" not in line:
+        if is_tar_error(line):
             tail = (tail + [line])[-20:]
         if line[:2] not in ("x ", "a "):
             continue
@@ -666,6 +695,28 @@ def cmd_compress(out, sources):
 EXTRACT = ["bsdtar", "-x", "-v", "--no-same-owner", "--no-same-permissions", "--no-acls",
            "--no-xattrs", "--no-fflags"]
 DISK_RESERVE = 256 * 1024 * 1024
+UMASK = os.umask(0o022)
+os.umask(UMASK)
+
+
+def tree_bytes(top):
+    """The size of the files under top, without following links; what can't be read is 0."""
+    total = 0
+    stack = [top]
+    while stack:
+        try:
+            with os.scandir(stack.pop()) as it:
+                for e in it:
+                    try:
+                        if e.is_dir(follow_symlinks=False):
+                            stack.append(e.path)
+                        elif e.is_file(follow_symlinks=False):
+                            total += e.stat(follow_symlinks=False).st_size
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+    return total
 
 
 class TooBig(Exception):
@@ -676,10 +727,9 @@ def extract_limits(archive_size):
     """Bytes, entries and folder depth an archive may unpack to. Bytes: 200 times the
     archive, at least 1 GiB (a zip bomb is thousands of times). Each can be set in the
     environment: FILES_OP_EXTRACT_MAX_BYTES, _MAX_ENTRIES, _MAX_DEPTH."""
-    env = os.environ.get
-    return (int(env("FILES_OP_EXTRACT_MAX_BYTES") or max(1 << 30, archive_size * 200)),
-            int(env("FILES_OP_EXTRACT_MAX_ENTRIES") or 1_000_000),
-            int(env("FILES_OP_EXTRACT_MAX_DEPTH") or 256))
+    return (env_number("FILES_OP_EXTRACT_MAX_BYTES", max(1 << 30, archive_size * 200)),
+            env_number("FILES_OP_EXTRACT_MAX_ENTRIES", 1_000_000),
+            env_number("FILES_OP_EXTRACT_MAX_DEPTH", 256))
 
 
 def check_extracted(top, limits):
@@ -804,16 +854,24 @@ def extract_one(a, tmp, parent, stem):
             return "Its folders are nested too deep"
         return None
 
+    # The size is what's under tmp, not what the disk lost: a download landing meanwhile
+    # isn't the archive's. Measuring walks tmp, so it's spaced out to a fraction of the time.
+    next_measure = [0.0]
+
     def watchdog():
         try:
             sv = os.statvfs(tmp)
         except OSError:
             return None
         free = sv.f_bavail * sv.f_frsize
-        if free_at_start - free > max_bytes:
-            return "It unpacks to more than %d MB" % (max_bytes // 1000000)
         if free < DISK_RESERVE and free < free_at_start:
             return "It would fill the disk"
+        now = time.monotonic()
+        if now >= next_measure[0]:
+            if tree_bytes(tmp) > max_bytes:
+                return "It unpacks to more than %d MB" % (max_bytes // 1000000)
+            took = time.monotonic() - now
+            next_measure[0] = time.monotonic() + max(0.5, took * 4)
         return None
 
     code, tail, why = run_streaming(EXTRACT + ["-f", a, "-C", tmp], cwd=tmp, on_entry=on_entry, watchdog=watchdog)
@@ -827,7 +885,13 @@ def extract_one(a, tmp, parent, stem):
     lift = len(inside) == 1 and os.path.isdir(os.path.join(tmp, inside[0])) \
         and not os.path.islink(os.path.join(tmp, inside[0]))
     dropped = check_extracted(os.path.join(tmp, inside[0]) if lift else tmp, limits)
-    if len(inside) == 1:
+    inside = os.listdir(tmp)
+    # One entry comes out on its own only when it's a plain file or the folder that was
+    # checked as the top. A link checked against tmp (or a folder holding one) would mean
+    # something else one folder up ("x -> .ssh/authorized_keys" in ~): it stays in its
+    # folder, where it was checked.
+    alone = len(inside) == 1 and os.path.join(tmp, inside[0])
+    if alone and (lift or stat.S_ISREG(os.lstat(alone).st_mode)):
         one = os.path.join(tmp, inside[0])
         # A folder moves to another parent only when you can write it (its ".." changes).
         mode = stat.S_IMODE(os.lstat(one).st_mode) if lift else None
@@ -838,6 +902,8 @@ def extract_one(a, tmp, parent, stem):
             os.chmod(dest, mode)
         os.rmdir(tmp)
     else:
+        # mkdtemp made it private (0700): it gets the mode a new folder of yours would.
+        os.chmod(tmp, 0o777 & ~UMASK)
         dest = move_new(tmp, os.path.join(parent, stem))
     return dest, dropped
 
@@ -1050,7 +1116,7 @@ def cmd_devices():
 
 
 # ---------------------------------------------------------------- search
-SEARCH_DEPTH = int(os.environ.get("FILES_OP_SEARCH_DEPTH") or 64)
+SEARCH_DEPTH = env_number("FILES_OP_SEARCH_DEPTH", 64)
 
 
 def cmd_search(directory, text, hidden):
@@ -1152,7 +1218,7 @@ def thumb_path(path, size):
     return os.path.join(cache, "thumbnails", folder, hashlib.md5(uri(path).encode()).hexdigest() + ".png")
 
 
-THUMB_TIMEOUT = float(os.environ.get("FILES_OP_THUMB_TIMEOUT") or 20)
+THUMB_TIMEOUT = env_number("FILES_OP_THUMB_TIMEOUT", 20.0, float)
 
 
 def _thumb_limits():
@@ -1286,6 +1352,7 @@ def cmd_watch():
     stdin = sys.stdin.fileno()
     os.set_blocking(stdin, False)
     pending = b""
+    discarding = False
     while not STOP:
         timeout = 0.08 if dirty else None
         r, _, _ = select.select([fd, stdin], [], [], timeout)
@@ -1297,8 +1364,15 @@ def cmd_watch():
             if chunk == b"":
                 break   # the app went away
             pending += chunk or b""
+            if discarding:   # the rest of a line too long to be a command
+                if b"\n" not in pending:
+                    pending = b""
+                else:
+                    pending = pending.split(b"\n", 1)[1]
+                    discarding = False
             if b"\n" not in pending and len(pending) > WATCH_LINE_MAX:
-                pending = b""   # no line is that long: drop it rather than grow
+                pending = b""   # no line is that long: drop it, to its end, rather than grow
+                discarding = True
             while b"\n" in pending:
                 line, pending = pending.split(b"\n", 1)
                 cmd, path = watch_command(line)

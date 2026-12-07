@@ -18,7 +18,8 @@ fi
 qml=$ui/files.qml
 [ -f "$qml" ] || { echo "archelon-files: no Files at $qml (run archelon-update)" >&2; exit 1; }
 
-# Relative paths from here; URIs (scheme://..., so never "-x://") are decoded by Files.
+# Relative paths from here; URIs are decoded by Files. A URI's scheme is a letter, then
+# letters, digits, "+", "-" or ".": never "-x://", and never "dl/https://x" (a path).
 # They go on as lines, so a path with a newline in it can't be passed: it's left out
 # rather than opened as two other paths.
 nl='
@@ -27,7 +28,11 @@ paths=
 for p in "$@"; do
   case $p in
     *"$nl"*) echo "archelon-files: left out a path with a newline in it" >&2; continue ;;
-    /*|[A-Za-z]*://*|trash:|recent:) ;;
+    /*|trash:|recent:) ;;
+    [A-Za-z]*://*)
+      case ${p%%://*} in
+        *[!A-Za-z0-9+.-]*) p=$PWD/$p ;;
+      esac ;;
     *) p=$PWD/$p ;;
   esac
   paths="$paths$p

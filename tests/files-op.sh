@@ -141,6 +141,14 @@ reset; mkdir -p "$TMP/target"; echo precious >"$TMP/target/p.txt"; ln -s "$TMP/t
 expect "'link/' deletes the link, not what it points at" "$([[ -L $S/dirlink ]] && echo link-left || echo link-gone) $(cat "$TMP/target/p.txt")" "link-gone precious"
 out=$("$op" delete "$HOME" "$HOME/")
 expect "never your home folder" "$(result errors <<<"$out" | grep -o EPERM | wc -l | tr -d ' ') $([[ -d $HOME/.local ]] && echo kept)" "2 kept"
+# A home of its own, two folders down, so a failure here can't take the test's away.
+mkdir -p "$TMP/hp/in/home"; echo mine >"$TMP/hp/in/home/f"
+out=$(HOME=$TMP/hp/in/home "$op" delete "$TMP/hp" "$TMP/hp/in"); out2=$(HOME=$TMP/hp/in/home "$op" trash "$TMP/hp")
+expect "  nor a folder it is in (/home)" "$(result errors <<<"$out" | grep -o EPERM | wc -l | tr -d ' ') $(result errors <<<"$out2" | grep -o EPERM | wc -l | tr -d ' ') $(cat "$TMP/hp/in/home/f")" "2 1 mine"
+mkdir -p "$TMP/hp/beside"
+out=$(HOME=$TMP/hp/in/home "$op" delete "$TMP/hp/beside")
+expect "  but a folder beside it goes" "$([[ -e $TMP/hp/beside ]] && echo kept || echo gone)" "gone"
+rm -rf "$TMP/hp"
 
 echo "== names that could confuse the app"
 reset
@@ -205,6 +213,11 @@ tar("through.tar", [("lnk", "l", "../victim"), ("lnk/v.txt", "f", b"overwritten"
 # Folders it may not write or even enter once unpacked.
 tar("ro.tar", [("ro/", "d", 0o555), ("ro/ok", "f"), ("ro/out", "l", "../../victim")])
 tar("locked.tar", [("locked/", "d", 0), ("locked/big", "f", b"\0" * (2 << 20))])
+# A lone link: inside the temp folder "lone-target" is a sibling that isn't there; lifted
+# beside the archive it would be the real lone-target there.
+tar("lone.tar", [("evil", "l", "lone-target")])
+# A refused entry, then a name holding ": " that's only a progress line.
+tar("colon.tar", [("../../colon-out.txt", "f"), ("Meeting: notes.txt", "f")])
 with zipfile.ZipFile(f"{out}/climb.zip", "w") as z:
     z.writestr("../../zipclimbed.txt", "x"); z.writestr("ok.txt", "y")
 with zipfile.ZipFile(f"{out}/bomb.zip", "w", zipfile.ZIP_DEFLATED) as z:
@@ -239,6 +252,15 @@ PY
   expect "  at the folder depth" "$(result errors <<<"$out" | grep -c 'too deep') $(result created <<<"$out") $(leftovers)" "1 [] 0"
   out=$("$op" extract "$A/bomb.zip")
   expect "  and under the default limits it unpacks" "$(result created <<<"$out")" "[\"$A/zeros\"]"
+  echo secret >"$A/lone-target"
+  out=$("$op" extract "$A/lone.tar")
+  expect "a lone link isn't lifted out beside the archive (it'd point elsewhere there)" "$([[ -L $A/evil ]] && echo lifted || echo kept-in) $(result created <<<"$out")" "kept-in [\"$A/lone\"]"
+  out=$("$op" extract "$A/colon.tar")
+  expect "the error is bsdtar's reason, not a name holding ': '" "$(result errors <<<"$out" | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["error"])' | grep -c "Path contains")" "1"
+  out=$(umask 022; "$op" extract "$A/many.zip")
+  expect "the folder of several entries has your umask's mode (not mkdtemp's 0700)" "$(stat -c %a "$A/many" 2>/dev/null || stat -f %Lp "$A/many")" "755"
+  out=$(FILES_OP_EXTRACT_MAX_BYTES=lots FILES_OP_THUMB_TIMEOUT=20s FILES_OP_SEARCH_DEPTH=-1 "$op" extract "$A/climb.zip")
+  expect "settings that aren't numbers fall back to the defaults (no traceback)" "$(result errors <<<"$out" | grep -c 'Path contains')" "1"
   mkdir -p "$A/ro"; cp "$A/many.zip" "$A/ro/"; chmod 555 "$A/ro"
   out=$("$op" extract "$A/ro/many.zip" 2>&1)
   expect "a folder it can't write: an error, not a crash" "$(result errors <<<"$out" | grep -c EACCES)" "1"
@@ -258,6 +280,11 @@ PY
   expect "thousands of files don't fill bsdtar's pipe" "$(result created <"$TMP/c.out")" "[\"$D/many.zip\"]"
   out=$("$op" extract "$D/many.zip")
   expect "  and come back" "$(count "$D/many") $(grep -c progress <<<"$out" | awk '{print ($1 > 0)}')" "6000 1"
+  # A "download" of 200 MB lands on the same disk meanwhile: it isn't the archive's size.
+  ( for i in 1 2 3 4; do dd if=/dev/zero of="$D/download$i" bs=1048576 count=50 2>/dev/null; done ) & dl=$!
+  out=$(FILES_OP_EXTRACT_MAX_BYTES=20000000 "$op" extract "$D/many.zip")
+  wait $dl; rm -f "$D"/download*
+  expect "  the size limit counts what the archive wrote, not the disk's other writes" "$(result errors <<<"$out") $(count "$D/many (2)")" "[] 6000"
 else
   echo "  skip  no bsdtar"
 fi
@@ -300,7 +327,8 @@ rm -rf "$TMP/bin"
 echo "== watch"
 if [[ $(uname) == Linux ]]; then
   reset
-  nlS=$S/$'two\nlines'; mkdir -p "$nlS"
+  nlS=$S/$'two\nlines'; mkdir -p "$nlS" "$S/after-long" "$S/next"
+  json() { python3 -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$1"; }
   # Two FIFOs rather than coproc, so bash 3.2 (macOS) can still read this file.
   mkfifo "$TMP/w.in" "$TMP/w.out"
   "$op" watch <"$TMP/w.in" >"$TMP/w.out" & wpid=$!
@@ -314,6 +342,13 @@ if [[ $(uname) == Linux ]]; then
   touch "$nlS/new"
   read -r -t 3 changed <&8
   expect "a folder with a newline in its name is one line" "$(python3 -c 'import json,sys; print(json.loads(sys.argv[1]) == sys.argv[2])' "${changed:-0}" "$nlS")" "True"
+  # Over 1 MiB with no newline is dropped; what follows, to the newline, is still that line.
+  python3 -c 'import sys; sys.stdout.write("a" * ((1 << 20) + 1)); sys.stdout.flush()' >&7; sleep 0.5
+  printf 'add %s\n' "$(json "$S/after-long")" >&7
+  printf 'add %s\n' "$(json "$S/next")" >&7; sleep 0.3
+  touch "$S/after-long/new"; sleep 0.2; touch "$S/next/new"
+  read -r -t 3 changed <&8
+  expect "the rest of a line too long to be a command isn't one" "${changed:-}" "$(json "$S/next")"
   exec 7>&-; wait "$wpid" 2>/dev/null
   expect "ends when the app goes (bad lines didn't stop it before)" "$?" "0"
   exec 8<&-
@@ -334,8 +369,8 @@ chmod +x "$TMP/qs/bin/quickshell"
 af=$root/system/usr/local/bin/archelon-files
 export QS_LOG=$TMP/qs/log QS_RUNNING=$TMP/qs/running
 : >"$QS_RUNNING"
-(cd "$S" && PATH=$TMP/qs/bin:$PATH ARCHELON_SHELL_DIR=$TMP/qs/ui "$af" rel "-x://y" "file:///a%20b" $'new\nline' 2>/dev/null)
-expect "relative, '-x://' (a path, not an option), URIs as they are, newline paths left out" "$(tr '\n' ' ' <"$QS_LOG")" "[$S/rel] [$S/-x://y] [file:///a%20b] "
+(cd "$S" && PATH=$TMP/qs/bin:$PATH ARCHELON_SHELL_DIR=$TMP/qs/ui "$af" rel "-x://y" "file:///a%20b" $'new\nline' "dl/https://site" "sftp+x.y-z://h/p" 2>/dev/null)
+expect "relative, '-x://' and 'dl/https://' (paths), URIs as they are, newline paths left out" "$(tr '\n' ' ' <"$QS_LOG")" "[$S/rel] [$S/-x://y] [file:///a%20b] [$S/dl/https://site] [sftp+x.y-z://h/p] "
 if command -v flock >/dev/null && command -v setsid >/dev/null; then
   rm -f "$QS_RUNNING"
   (unset XDG_RUNTIME_DIR; PATH=$TMP/qs/bin:$PATH ARCHELON_SHELL_DIR=$TMP/qs/ui "$af" >/dev/null 2>&1)

@@ -21,7 +21,7 @@ Singleton {
         // file:///path or file://localhost/path. Another host isn't a file here, and a URI
         // that decodes to a NUL or to something relative ("file://x/y") is no path at all.
         let rest = text.substring(7);
-        if (rest.startsWith("localhost/"))
+        if (rest.substring(0, 10).toLowerCase() === "localhost/")
             rest = rest.substring(9);
         if (!rest.startsWith("/"))
             return "";
