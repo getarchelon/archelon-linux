@@ -159,15 +159,17 @@ esac
 exec "$REALGIT" "\$@"
 EOF
 chmod +x "$TMP/gitwrap/git"
+# How many tag locks git left (a glob, not ls: shellcheck SC2012).
+tag_locks() { local f; shopt -s nullglob; f=("$1"/.git/refs/tags/*.lock); shopt -u nullglob; echo "${#f[@]}"; }
 status_field() { ARCHELON_DIR=$I "$I/system/usr/local/bin/archelon-update" --status | python3 -c "import json,sys; print(json.load(sys.stdin)[sys.argv[1]])" "$1"; }
 
 release 9.6.0 k3
 echo v9.6.0 > "$TMP/cut-tag"; touch "$TMP/cut-fetch"
 PATH=$TMP/gitwrap:$PATH update "$I"; st=$?
-expect "killed mid-fetch: stays, its lock left behind" "$st $(at "$I") $(ls "$I"/.git/refs/tags/*.lock 2>/dev/null | wc -l | tr -d ' ')" "137 9.5.0 v9.5.0 1"
+expect "killed mid-fetch: stays, its lock left behind" "$st $(at "$I") $(tag_locks "$I")" "137 9.5.0 v9.5.0 1"
 expect "--status: unfinished" "$(status_field unfinished)" True
 update "$I"; st=$?
-expect "the next run clears the lock and moves" "$st $(at "$I") $(ls "$I"/.git/refs/tags/*.lock 2>/dev/null | wc -l | tr -d ' ')" "0 9.6.0 v9.6.0 0"
+expect "the next run clears the lock and moves" "$st $(at "$I") $(tag_locks "$I")" "0 9.6.0 v9.6.0 0"
 expect "--status: finished" "$(status_field unfinished)" False
 
 echo '# mine' >> "$I/install.sh"          # a change of yours, in a file the release doesn't touch

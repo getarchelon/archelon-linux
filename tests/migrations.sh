@@ -1091,7 +1091,7 @@ LOCK=$XDG_STATE_HOME/archelon/update.pid
 USTATE=$XDG_STATE_HOME/archelon/update-state
 printf '#!/bin/sh\nprintf "%%s|" "$@" >> "%s/notify.log"; echo >> "%s/notify.log"\n' "$TMP" "$TMP" > "$TMP/bin/notify-send"
 chmod +x "$TMP/bin/notify-send"
-bgupdate() { PATH=$TMP/bin:$PATH update --background "$@"; }
+bgupdate() { PATH=$TMP/bin:$PATH update --background; }
 notes() { wc -l < "$TMP/notify.log" 2>/dev/null | tr -d ' ' || echo 0; }
 age_state() { sed -i "s/^time=.*/time=$(($(date +%s) - 7 * 3600))/" "$USTATE"; }
 : > "$TMP/notify.log"
@@ -1166,7 +1166,7 @@ expect "os-release too: written by rename" "$(grep -c "install -Dm644 .* $ARCHEL
 echo "== Archelon Shell is swapped in, never removed first"
 SD=$ARCHELON_SHELL_DEST
 old_shell() { rm -rf "$SD" "$SD".archelon-*; mkdir -p "$SD"; echo old > "$SD/shell.qml"; rm -f "$XDG_STATE_HOME/archelon/shell.key"; }
-new_shell() { cmp -s "$SD/shell.qml" "$ARCHELON_ROOT/shell/src/shell.qml" && echo new || echo "$(cat "$SD/shell.qml" 2>/dev/null || echo missing)"; }
+new_shell() { if cmp -s "$SD/shell.qml" "$ARCHELON_ROOT/shell/src/shell.qml"; then echo new; else cat "$SD/shell.qml" 2>/dev/null || echo missing; fi; }
 leftovers() { ls -d "$SD".archelon-* 2>/dev/null | wc -l | tr -d ' '; }
 fixture eight
 old_shell; update; st=$?
@@ -1215,10 +1215,14 @@ echo "== a pacman cut off: its lock goes when nothing uses it"
 fixture nine
 printf '#!/bin/sh\n[ -e "%s/db.lck" ] && { echo "unable to lock database" >&2; exit 1; }\necho "$*" >> "%s/pacman.log"\n' "$TMP" "$TMP" > "$TMP/bin/pacman"
 chmod +x "$TMP/bin/pacman"
+# No package tool running here, whatever the machine runs (CI's Ubuntu runs packagekitd,
+# which would rightly keep the lock); every other pgrep goes to the real one.
+printf '#!/bin/sh\ncase "$*" in *packagekitd*) exit 1 ;; esac\nexec %q "$@"\n' "$(command -v pgrep)" > "$TMP/bin/pgrep"
+chmod +x "$TMP/bin/pgrep"
 touch "$TMP/db.lck"
 PACMAN_DB_LOCK=$TMP/db.lck PATH=$TMP/bin:$PATH "$ARCHELON_ROOT/system/usr/local/bin/archelon-update" --no-pull </dev/null >"$TMP/out" 2>&1; st=$?
 expect "stale lock removed, pacman -Syu runs" "$st $([[ -e $TMP/db.lck ]] && echo locked || echo free) $(grep -c -- '-Syu --noconfirm' "$TMP/pacman.log")" "0 free 1"
-rm -f "$TMP/bin/pacman"
+rm -f "$TMP/bin/pacman" "$TMP/bin/pgrep"
 
 echo "== your desktop settings are copied before your fixes; --restore-config"
 BK=$XDG_STATE_HOME/archelon/backups
