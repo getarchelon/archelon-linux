@@ -1,2 +1,4 @@
 # A made-up home path in a test fixture (since replaced with $H), in the rename commit.
 5d2292911d09bbffcca90e6bc45dc34c07f497d0:tests/migrations.sh:home-path:348
+# Arch Linux ARM's public package-signing key fingerprint (ALARM_KEY), not a secret.
+9c9fd14a2037c029fb385002fac567f57f9e1e9f:tools/mac-vm.sh:generic-api-key:42
