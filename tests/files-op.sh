@@ -327,7 +327,7 @@ cat >"$TMP/qs/bin/quickshell" <<'QS'
 case $1 in
   list) [ -e "$QS_RUNNING" ] && echo "Instance x" ;;
   ipc) shift 6; printf '[%s]\n' "$@" >>"$QS_LOG" ;;
-  *) : >"$QS_RUNNING" ;;
+  *) [ -e /proc/$$/fd/9 ] && : >"$QS_RUNNING.lock-held"; : >"$QS_RUNNING" ;;
 esac
 QS
 chmod +x "$TMP/qs/bin/quickshell"
@@ -340,6 +340,7 @@ if command -v flock >/dev/null && command -v setsid >/dev/null; then
   rm -f "$QS_RUNNING"
   (unset XDG_RUNTIME_DIR; PATH=$TMP/qs/bin:$PATH ARCHELON_SHELL_DIR=$TMP/qs/ui "$af" >/dev/null 2>&1)
   expect "without XDG_RUNTIME_DIR the lock is in your cache, not /tmp" "$([[ -e $XDG_CACHE_HOME/archelon-files.lock ]] && echo cache)" "cache"
+  expect "Files doesn't inherit the lock (or every later launch waits 5 s)" "$([[ -e $QS_RUNNING.lock-held ]] && echo held || echo free)" "free"
 fi
 
 echo

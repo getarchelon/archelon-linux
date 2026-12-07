@@ -60,7 +60,9 @@ if running; then
   open_in_running
   exit
 fi
-ARCHELON_FILES_OPEN=$paths setsid -f quickshell --no-duplicate -p "$qml" >/dev/null 2>&1 </dev/null
+# Files mustn't inherit the lock (9>&-): it, and everything it starts, would hold it for
+# as long as they live, and every later launch would wait the full 5 seconds for it.
+ARCHELON_FILES_OPEN=$paths setsid -f quickshell --no-duplicate -p "$qml" >/dev/null 2>&1 </dev/null 9>&-
 i=0
 while ! running && [ $i -lt 40 ]; do sleep 0.1; i=$((i + 1)); done
 exit 0
