@@ -29,6 +29,11 @@ exec "\$@"
 EOF
 chmod +x "$TMP/bin/fake-sudo"
 export ARCHELON_SUDO=$TMP/bin/fake-sudo ARCHELON_OS_RELEASE=$TMP/os-release ARCHELON_SELF=$TMP/usr-local-bin/archelon-update
+# Archelon Shell is built into the temp folder (on an Archelon machine, archelon-update
+# rebuilds it), from fonts already "cached" so nothing is downloaded.
+export ARCHELON_SHELL_DEST=$TMP/shell-dest
+FONTS=$(sed -n 's/^FONTS_SHA=//p' "$ARCHELON_ROOT/shell/build.sh")
+mkdir -p "$XDG_CACHE_HOME/archelon/shell-fonts-$FONTS" && touch "$XDG_CACHE_HOME/archelon/shell-fonts-$FONTS/.complete"
 VERSION=$(<"$ARCHELON_ROOT/VERSION")
 
 FAILS=0 COUNT=0
@@ -114,10 +119,17 @@ sed -i "s/^VERSION=.*/VERSION=\"$VERSION\"/" "$ARCHELON_OS_RELEASE"
 echo "== one update at a time"
 LOCK=$XDG_STATE_HOME/archelon/update.pid
 expect "lock removed after a run" "$([[ -e $LOCK ]] && echo left || echo gone)" gone
-echo "$$" > "$LOCK"; update; st=$?
+bash -c 'exec -a archelon-update sleep 30' & other=$!
+echo "$other" > "$LOCK"; update; st=$?
 expect "a running update blocks another" "$st $(grep -c 'another archelon-update is running' "$TMP/out")" "1 1"
+kill "$other" 2>/dev/null; wait "$other" 2>/dev/null
 sleep 0 & dead=$!; wait "$dead"; echo "$dead" > "$LOCK"; update; st=$?
 expect "a stale lock doesn't" "$st" 0
+# After a restart the number in a lock left by a killed run can belong to anything else.
+sleep 30 & other=$!
+echo "$other" > "$LOCK"; update; st=$?
+expect "a lock naming a live process that isn't archelon-update doesn't" "$st" 0
+kill "$other" 2>/dev/null; wait "$other" 2>/dev/null
 rm -f "$LOCK"
 
 echo "== a failing migration stops the update"
@@ -1073,6 +1085,204 @@ fake_zsh
   expect "second run: the line isn't doubled" "$MIGRATION_STATUS $(grep -c 'archelon/zshrc' "$HOME/.zshrc")" "0 1"
 )
 rm -f "$TMP/bin/zsh" "$HOME/.zshrc"
+
+# ---- surviving interruption and failure ---------------------------------------------
+LOCK=$XDG_STATE_HOME/archelon/update.pid
+USTATE=$XDG_STATE_HOME/archelon/update-state
+printf '#!/bin/sh\nprintf "%%s|" "$@" >> "%s/notify.log"; echo >> "%s/notify.log"\n' "$TMP" "$TMP" > "$TMP/bin/notify-send"
+chmod +x "$TMP/bin/notify-send"
+bgupdate() { PATH=$TMP/bin:$PATH update --background "$@"; }
+notes() { wc -l < "$TMP/notify.log" 2>/dev/null | tr -d ' ' || echo 0; }
+age_state() { sed -i "s/^time=.*/time=$(($(date +%s) - 7 * 3600))/" "$USTATE"; }
+: > "$TMP/notify.log"
+
+echo "== a failure is recorded, reported once, and not retried every hour"
+fixture four
+mig 1700000250-broken 'echo broken >> "$RAN"' 'false'
+bgupdate; st=$?
+json=$(upd --status)
+expect "fails" "$st $(flat < "$RAN")" "1 early a b broken"
+expect "--status: unfinished, and why" "$(field "$json" unfinished) $(field "$json" needed) $(field "$json" error | grep -c 'migration 1700000250-broken failed')" "True True 1"
+expect "the timer's run notifies once" "$(notes) $(grep -c "couldn't finish updating" "$TMP/notify.log")" "1 1"
+bgupdate; st=$?
+expect "the next hour, same commit: waits, runs nothing" "$st $(flat < "$RAN")" "0 early a b broken"
+expect "still unfinished" "$(field "$(upd --status)" unfinished)" True
+age_state; bgupdate; st=$?
+expect "six hours on: tries again" "$st $(flat < "$RAN")" "1 early a b broken broken"
+expect "same reason: no second notification" "$(notes)" 1
+update; st=$?
+expect "by hand: tries at once, no notification" "$st $(grep -c broken "$RAN") $(notes)" "1 3 1"
+mig 1700000250-broken 'echo fixed >> "$RAN"'
+age_state; bgupdate; st=$?
+json=$(upd --status)
+expect "fixed: finishes, the rest run" "$st $(flat < "$RAN")" "0 early a b broken broken broken fixed c"
+expect "says it's updated after saying it couldn't" "$(notes) $(tail -1 "$TMP/notify.log" | grep -c 'Archelon updated')" "2 1"
+expect "--status: finished, no error" "$(field "$json" unfinished) $(field "$json" error | wc -c | tr -d ' ') $([[ -e $USTATE ]] && echo left || echo gone)" "False 1 gone"
+expect "a dry run leaves no state" "$(update --dry-run; [[ -e $USTATE ]] && echo left || echo none)" none
+
+echo "== killed (kill -9): mid-migration, and after one but before its record"
+fixture five
+mig 1700000250-killed 'echo start >> "$RAN"' \
+  'if [[ -e $RAN.kill ]]; then rm -f "$RAN.kill"; kill -9 "$(cat "$XDG_STATE_HOME/archelon/update.pid")" "$BASHPID"; fi' 'echo end >> "$RAN"'
+touch "$RAN.kill"; update; st=$?
+json=$(upd --status)
+expect "killed mid-migration" "$st $(flat < "$RAN")" "137 early a b start"
+expect "--status: unfinished, interrupted" "$(field "$json" unfinished) $(field "$json" error)" "True the last update was interrupted before it finished"
+expect "not recorded" "$(migration_done 1700000250-killed && echo yes || echo no)" no
+update; st=$?
+expect "the next run runs it again, then the rest" "$st $(flat < "$RAN")" "0 early a b start start end c"
+expect "and it's finished" "$(field "$(upd --status)" unfinished)" False
+fixture six
+mig 1700000250-done 'echo done >> "$RAN"' \
+  'if [[ -e $RAN.kill ]]; then rm -f "$RAN.kill"; kill -9 "$(cat "$XDG_STATE_HOME/archelon/update.pid")"; sleep 1; fi'
+touch "$RAN.kill"; update; st=$?
+expect "killed after the migration finished, before its record" "$st $(flat < "$RAN") $(migration_done 1700000250-done && echo yes || echo no)" "137 early a b done no"
+update; st=$?
+expect "it runs again (why every migration must be safe twice), then the rest" "$st $(flat < "$RAN")" "0 early a b done done c"
+
+echo "== root files are written next to the target and renamed over it"
+SELF=$ARCHELON_SELF
+mkdir -p "${SELF%/*}"; echo 'old updater' > "$SELF"
+# A root shell whose install writes half the file and then the power goes.
+mkdir -p "$TMP/killbin"
+cat > "$TMP/killbin/install" <<EOF
+#!/bin/sh
+for a; do last=\$a; done
+head -c 100 "\$2" > "\$last"
+kill -9 "\$(cat "$LOCK")" "\$PPID"
+EOF
+chmod +x "$TMP/killbin/install"
+printf '#!/bin/sh\necho "$*" >> "%s/root.log"\ncase " $* " in *" /usr/"*|*" /etc/"*) exit 0 ;; esac\nPATH=%s/killbin:$PATH exec "$@"\n' "$TMP" "$TMP" > "$TMP/bin/kill-sudo"
+chmod +x "$TMP/bin/kill-sudo"
+fixture seven
+ARCHELON_SUDO=$TMP/bin/kill-sudo update; st=$?
+expect "killed while installing the updater: the old one is whole" "$st $(cat "$SELF")" "137 old updater"
+: > "$TMP/root.log"; sed -i 's/^VERSION=.*/VERSION="0.0.1"/' "$ARCHELON_OS_RELEASE"
+update; st=$?
+expect "the next run installs it, nothing left beside it" \
+  "$st $(cmp -s "$SELF" "$ARCHELON_ROOT/system/usr/local/bin/archelon-update" && echo same) $(ls "${SELF%/*}" | flat)" "0 same archelon-update"
+expect "os-release too: written by rename" "$(grep -c "install -Dm644 .* $ARCHELON_OS_RELEASE\$" "$TMP/root.log") $(grep -c '^VERSION=' "$ARCHELON_OS_RELEASE")" "1 1"
+
+echo "== Archelon Shell is swapped in, never removed first"
+SD=$ARCHELON_SHELL_DEST
+old_shell() { rm -rf "$SD" "$SD".archelon-*; mkdir -p "$SD"; echo old > "$SD/shell.qml"; rm -f "$XDG_STATE_HOME/archelon/shell.key"; }
+new_shell() { cmp -s "$SD/shell.qml" "$ARCHELON_ROOT/shell/src/shell.qml" && echo new || echo "$(cat "$SD/shell.qml" 2>/dev/null || echo missing)"; }
+leftovers() { ls -d "$SD".archelon-* 2>/dev/null | wc -l | tr -d ' '; }
+fixture eight
+old_shell; update; st=$?
+expect "rebuilt and swapped in, nothing left beside it" "$st $(new_shell) $(leftovers) $([[ -s $XDG_STATE_HOME/archelon/shell.key ]] && echo key)" "0 new 0 key"
+cat > "$TMP/killbin/cp" <<EOF
+#!/bin/sh
+for a; do last=\$a; done
+/bin/cp "\$@" && rm -f "\$last/shell.qml"
+kill -9 "\$(cat "$LOCK")" "\$PPID"
+EOF
+chmod +x "$TMP/killbin/cp"
+old_shell; ARCHELON_SUDO=$TMP/bin/kill-sudo update; st=$?
+expect "killed during the copy: the old shell is untouched" "$st $(new_shell)" "137 old"
+update; st=$?
+expect "the next run rebuilds it and clears the half copy" "$st $(new_shell) $(leftovers)" "0 new 0"
+rm -f "$TMP/killbin/cp"
+# Where mv can't swap in one step: killed between moving the old one aside and the new one in.
+cat > "$TMP/killbin/mv" <<EOF
+#!/bin/sh
+case " \$* " in *" --exchange "*) exit 1 ;; esac
+/bin/mv "\$@" || exit
+case "\$*" in *"$SD $SD.archelon-old") if [ -e "$TMP/mvkill" ]; then rm -f "$TMP/mvkill"; kill -9 "\$(cat "$LOCK")" "\$PPID"; fi ;; esac
+exit 0
+EOF
+chmod +x "$TMP/killbin/mv"
+touch "$TMP/mvkill"
+old_shell; ARCHELON_SUDO=$TMP/bin/kill-sudo update; st=$?
+expect "killed between the two renames: no shell, the old one aside" "$st $(new_shell) $(leftovers)" "137 missing 2"
+printf '#!/bin/sh\necho "$*" >> "%s/root.log"\ncase "$*" in *archelon-new*) exit 1 ;; esac\nexec "$@"\n' "$TMP" > "$TMP/bin/nocopy-sudo"
+chmod +x "$TMP/bin/nocopy-sudo"
+ARCHELON_SUDO=$TMP/bin/nocopy-sudo update; st=$?
+expect "the next run puts the old one back first, even when the new one can't go in" \
+  "$st $(new_shell) $(grep -c 'keeping the one installed' "$TMP/out") $([[ -e $XDG_STATE_HOME/archelon/shell.key ]] && echo key || echo nokey)" "0 old 1 nokey"
+ARCHELON_SUDO=$TMP/bin/kill-sudo update; st=$?
+expect "and the fallback (two renames) installs the new one when not cut off" "$st $(new_shell) $(leftovers)" "0 new 0"
+cat > "$TMP/killbin/mv" <<EOF
+#!/bin/sh
+case " \$* " in *" --exchange "*|*" $SD.archelon-new $SD ") exit 1 ;; esac
+exec /bin/mv "\$@"
+EOF
+old_shell; ARCHELON_SUDO=$TMP/bin/kill-sudo update; st=$?
+expect "the new one can't be renamed in: the old one goes straight back" "$st $(new_shell) $(grep -c 'keeping the one installed' "$TMP/out")" "0 old 1"
+rm -f "$TMP/killbin/mv"
+
+echo "== a pacman cut off: its lock goes when nothing uses it"
+fixture nine
+printf '#!/bin/sh\n[ -e "%s/db.lck" ] && { echo "unable to lock database" >&2; exit 1; }\necho "$*" >> "%s/pacman.log"\n' "$TMP" "$TMP" > "$TMP/bin/pacman"
+chmod +x "$TMP/bin/pacman"
+touch "$TMP/db.lck"
+PACMAN_DB_LOCK=$TMP/db.lck PATH=$TMP/bin:$PATH "$ARCHELON_ROOT/system/usr/local/bin/archelon-update" --no-pull </dev/null >"$TMP/out" 2>&1; st=$?
+expect "stale lock removed, pacman -Syu runs" "$st $([[ -e $TMP/db.lck ]] && echo locked || echo free) $(grep -c -- '-Syu --noconfirm' "$TMP/pacman.log")" "0 free 1"
+rm -f "$TMP/bin/pacman"
+
+echo "== your desktop settings are copied before your fixes; --restore-config"
+BK=$XDG_STATE_HOME/archelon/backups
+rm -rf "$BK" "$CONF" "$XDG_CONFIG_HOME/dms"
+mkdir -p "$CONF/user" "$XDG_CONFIG_HOME/dms"
+echo mine > "$CONF/user/x.lua"; echo '{"a":1}' > "$XDG_CONFIG_HOME/dms/settings.json"
+fixture ten
+rm -f "$MIGRATIONS_DIR"/*.sh
+mig 1700000500-sys '# scope: system' 'true'
+update
+expect "only system fixes: no copy" "$(ls "$BK" 2>/dev/null | wc -l | tr -d ' ')" 0
+mig 1700000600-edit 'echo changed > "$XDG_CONFIG_HOME/hypr/user/x.lua"; echo new > "$XDG_CONFIG_HOME/hypr/added"; echo "{}" > "$XDG_CONFIG_HOME/dms/settings.json"'
+update; st=$?
+expect "a copy before the fix, named after it" "$st $(ls "$BK" | sed 's/^[0-9]*-[0-9]*-//')" "0 before-1700000600-edit.tar.gz"
+expect "the fix ran" "$(cat "$CONF/user/x.lua")" changed
+out=$(upd --restore-config)
+expect "--restore-config lists it" "$(grep -c 'before-1700000600-edit$' <<<"$out")" 1
+upd --restore-config latest >"$TMP/out" 2>&1; st=$?
+expect "latest put back: changed files back, added file gone, shell settings back" \
+  "$st $(cat "$CONF/user/x.lua") $([[ -e $CONF/added ]] && echo added || echo gone) $(cat "$XDG_CONFIG_HOME/dms/settings.json")" '0 mine gone {"a":1}'
+undo=$(sed -n 's/.*restore-config \([^ ]*-before-restore\) undoes.*/\1/p' "$TMP/out")
+upd --restore-config "$undo" >/dev/null 2>&1
+expect "and the restore can be undone" "$(cat "$CONF/user/x.lua") $(cat "$CONF/added" 2>/dev/null)" "changed new"
+expect "no leftovers in ~/.config" "$(ls -A "$XDG_CONFIG_HOME" | grep -c "^\.[a-z]*\.archelon-\|^\.archelon-")" 0
+upd --restore-config nope >/dev/null 2>&1; st=$?
+expect "an unknown name: fails, changes nothing" "$st $(cat "$CONF/user/x.lua")" "1 changed"
+for i in 1 2 3 4 5 6; do touch "$BK/2000010$i-000000-before-old.tar.gz"; done
+mig 1700000700-edit2 'true'
+update
+expect "the newest five kept" "$(ls "$BK" | wc -l | tr -d ' ') $(ls "$BK" | grep -c '^2000')" "5 1"
+
+echo "== every repo migration is safe to run twice"
+# Each on a home set up like the installer's (the repo's config/), with root steps only
+# logged and the desktop's commands stubbed: the second run must succeed and change nothing.
+STUBS=$TMP/stubs
+mkdir -p "$STUBS"
+for c in systemctl hyprctl Hyprland notify-send archelon-shell quickshell pkill killall gsettings dconf \
+         xdg-mime xdg-settings xdg-desktop-menu update-desktop-database loginctl flatpak pacman yay paru \
+         gtk-update-icon-cache archelon-plugin fc-cache plymouth-set-default-theme mkinitcpio ufw usermod \
+         gpasswd chsh fprintd-list udevadm busctl gdbus dbus-send pgrep sudo; do
+  printf '#!/bin/sh\nexit 0\n' > "$STUBS/$c"; chmod +x "$STUBS/$c"
+done
+printf '#!/bin/sh\necho "$*" >> "$TWICE_ROOT_LOG"\nexit 0\n' > "$STUBS/log-sudo"; chmod +x "$STUBS/log-sudo"
+snapshot() { (cd "$1" && find . -path ./.cache -prune -o \( -type f -o -type l \) -print0 | LC_ALL=C sort -z \
+  | xargs -0r sh -c 'for f; do if [ -L "$f" ]; then printf "%s -> %s\n" "$f" "$(readlink "$f")"; else printf "%s %s\n" "$f" "$(sha256sum < "$f")"; fi; done' sh); }
+for f in "$ARCHELON_ROOT"/migrations/*.sh; do
+  n=${f##*/}; n=${n%.sh}
+  T2=$TMP/twice/$n
+  mkdir -p "$T2/home/.config" "$T2/run"
+  cp -r "$ARCHELON_ROOT"/config/. "$T2/home/.config/"
+  (
+    export HOME=$T2/home XDG_CONFIG_HOME=$T2/home/.config XDG_STATE_HOME=$T2/home/.local/state \
+      XDG_DATA_HOME=$T2/home/.local/share XDG_CACHE_HOME=$T2/home/.cache XDG_RUNTIME_DIR=$T2/run \
+      ARCHELON_SUDO=$STUBS/log-sudo TWICE_ROOT_LOG=$T2/root.log PATH=$STUBS:$PATH \
+      MIGRATIONS_DIR=$ARCHELON_ROOT/migrations ARCHELON_LOG=$T2/log LOG=$T2/log
+    run_migration "$n" >>"$T2/out" 2>&1; first=$MIGRATION_STATUS
+    snapshot "$HOME" > "$T2/once"
+    run_migration "$n" >>"$T2/out" 2>&1; second=$MIGRATION_STATUS
+    snapshot "$HOME" > "$T2/twice"
+    echo "$first $second $(cmp -s "$T2/once" "$T2/twice" && echo same || echo changed)" > "$T2/result"
+  )
+  expect "$n: twice in a row" "$(cat "$T2/result")" "0 0 same"
+  [[ $(cat "$T2/result") = "0 0 same" ]] || { diff "$T2/once" "$T2/twice" | head -5; tail -5 "$T2/log" 2>/dev/null; } | sed 's/^/        /'
+done
 
 echo
 if ((FAILS)); then echo "$FAILS of $COUNT failed"; exit 1; fi

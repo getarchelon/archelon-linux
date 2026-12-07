@@ -12,7 +12,12 @@
 #   --no-pull      use the repo as it is
 #   --no-upgrade   skip pacman -Syu
 #   --status       print where this computer stands, as JSON (version, commit, how far
-#                  behind the repo, fixes to apply); changes nothing (Settings reads it)
+#                  behind the repo, fixes to apply, whether the last update didn't
+#                  finish and why); changes nothing (Settings reads it)
+#   --restore-config [NAME]
+#                  list the copies of your desktop settings (~/.config/hypr, dms,
+#                  archelon) taken before each update's fixes, or put NAME (or latest)
+#                  back; what's there now is copied first, so a restore can be undone
 #   --auto on|off  update automatically: every hour, take a new release, apply its fixes
 #                  (a systemd user timer; packages are left to you)
 #   --follow releases|main
@@ -25,7 +30,7 @@
 # to ~/.cache/archelon/update-<date>.log.
 set -Eeuo pipefail
 
-DRY_RUN=0 PULL=1 UPGRADE=1 STATUS=0 AUTO="" BACKGROUND=0 FOLLOW=""
+DRY_RUN=0 PULL=1 UPGRADE=1 STATUS=0 AUTO="" BACKGROUND=0 FOLLOW="" RESTORE=""
 usage() { sed -n '2,/^set -Eeuo/{/^set/d;s/^# \{0,1\}//;p}' "$0"; }
 while (($#)); do
   case $1 in
@@ -38,6 +43,8 @@ while (($#)); do
     --follow)     FOLLOW=${2:-}; shift ;;
     --follow=*)   FOLLOW=${1#*=} ;;
     --background) BACKGROUND=1 ;;   # from the timer: say what changed in a notification
+    --restore-config) RESTORE=list; [[ ${2:-} && $2 != -* ]] && { RESTORE=$2; shift; } ;;
+    --restore-config=*) RESTORE=${1#*=} ;;
     -h|--help)    usage; exit 0 ;;
     *)            echo "archelon-update: unknown option: $1 (see --help)" >&2; exit 2 ;;
   esac
@@ -46,6 +53,30 @@ done
 ((EUID != 0)) || { echo "archelon-update: run it as your normal user, not root" >&2; exit 1; }
 
 STATE_DIR=${XDG_STATE_HOME:-$HOME/.local/state}/archelon
+LOCK=$STATE_DIR/update.pid
+
+# ---- whether the last update finished ------------------------------------------------
+# update-state exists from the moment an update starts until it finishes: state=running
+# (left behind when it was killed or the power went), or state=failed with the reason.
+# --status reads it (Settings shows it); the timer's run notifies once per reason.
+UPDATE_STATE=$STATE_DIR/update-state
+# A move to a new release that was under way (lib: pull_release): "<old commit> <tag>".
+CHECKOUT_MARK=$STATE_DIR/checkout
+state_field() { [[ -f $UPDATE_STATE ]] && sed -n "s/^$1=//p" "$UPDATE_STATE" 2>/dev/null | head -n 1 || true; }
+state_write() {   # state_write key=value ...  (replaces the file in one rename)
+  local tmp
+  mkdir -p "$STATE_DIR" && tmp=$(mktemp "$STATE_DIR/.update-state.XXXXXX") || return 0
+  printf '%s\n' "${@//$'\n'/ }" > "$tmp" && mv -f "$tmp" "$UPDATE_STATE"
+}
+# The pid in the lock is a live archelon-update (after a restart the number can belong to
+# anything else, which would block every update until that process ended).
+update_running() {
+  local pid
+  pid=$(cat "$LOCK" 2>/dev/null) || return 1
+  [[ $pid =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null \
+    && ps -p "$pid" -o args= 2>/dev/null | grep -q archelon-update
+}
+update_unfinished() { [[ -f $UPDATE_STATE || -f $CHECKOUT_MARK ]] && ! update_running; }
 
 # The repo this install came from: $ARCHELON_DIR, the checkout this script lives in, the
 # one the installer recorded, or where get.sh, install-to-disk.sh and the VM test put it.
@@ -111,6 +142,13 @@ else
 fi
 
 # ---- where this computer stands, for Settings (no root, no changes) -----------------
+# A string's inside for JSON: the error comes from a command's output, so quotes,
+# backslashes and control characters are escaped.
+json_str() {
+  local s=${1//\\/\\\\}
+  s=${s//\"/\\\"}
+  printf '%s' "$s" | tr '\001-\037' ' '
+}
 print_status() {
   local r=$ARCHELON_ROOT version commit installed behind=-1 latest="" pending=0 auto=false needed=false
   local warning="" target signers
@@ -153,10 +191,18 @@ print_status() {
     pending=$( (source "$r/lib/migrations.sh"; migration_pending | wc -l) 2>/dev/null || echo 0)
   fi
   auto_enabled && auto=true
-  { ((behind > 0 || pending > 0)) || [[ $installed != "$version" ]]; } && needed=true
-  printf '{"version":"%s","commit":"%s","system":"%s","latest":"%s","behind":%d,"pending":%d,"needed":%s,"auto":%s,"repo":"%s","notesUrl":"%s","follow":"%s","warning":"%s"}\n' \
+  # The last update stopped before the end: "unfinished", and "error" says why (empty
+  # when it was cut off: killed, or the power went).
+  local unfinished=false error=""
+  if update_unfinished; then
+    unfinished=true
+    [[ $(state_field state) = failed ]] && error=$(state_field message)
+    [[ -n $error ]] || error="the last update was interrupted before it finished"
+  fi
+  { ((behind > 0 || pending > 0)) || [[ $installed != "$version" || $unfinished = true ]]; } && needed=true
+  printf '{"version":"%s","commit":"%s","system":"%s","latest":"%s","behind":%d,"pending":%d,"needed":%s,"auto":%s,"repo":"%s","notesUrl":"%s","follow":"%s","warning":"%s","unfinished":%s,"error":"%s"}\n' \
     "$version" "$commit" "$installed" "${latest:-$version}" "$behind" "$pending" "$needed" "$auto" "$r" \
-    "$ARCHELON_URL/releases/tag/v${latest:-$version}" "$MODE" "$warning"
+    "$ARCHELON_URL/releases/tag/v${latest:-$version}" "$MODE" "$warning" "$unfinished" "$(json_str "$error")"
 }
 if ((STATUS)); then print_status; exit 0; fi
 
@@ -173,15 +219,102 @@ source "$ARCHELON_ROOT/steps/70-branding.sh"   # write_os_release, installed_ver
 # One update at a time. A pid file rather than flock: background children (git's
 # auto-gc, gpg-agent) would inherit a lock fd and hold it. exec keeps the pid, so the
 # re-run after a pull still owns it.
-LOCK=$STATE_DIR/update.pid
 if [[ $DRY_RUN = 0 ]]; then
   mkdir -p "$STATE_DIR"
   pid=$(cat "$LOCK" 2>/dev/null || true)
-  if [[ -n $pid && $pid != "$$" ]] && kill -0 "$pid" 2>/dev/null; then
+  if [[ $pid != "$$" ]] && update_running; then
     die "another archelon-update is running (pid $pid)"
   fi
   echo "$$" > "$LOCK"
   trap '_cleanup; rm -f "$LOCK"' EXIT
+fi
+
+# ---- your desktop settings, copied before the fixes change them ------------------------
+# User migrations edit ~/.config/hypr, the shell's settings (dms) and archelon/. Many keep
+# their own copy of what they change in ~/.config/archelon-backup; this is one copy of
+# all three before each run of fixes, so any of them can be undone, newest five kept.
+BACKUPS=$STATE_DIR/backups
+BACKUP_DIRS=(hypr dms archelon)
+backup_config() {   # backup_config WHY  -> prints the archive's name
+  local cfg=${XDG_CONFIG_HOME:-$HOME/.config} name dirs=() d tmp
+  for d in "${BACKUP_DIRS[@]}"; do [[ -e $cfg/$d ]] && dirs+=("$d"); done
+  ((${#dirs[@]})) || return 0
+  mkdir -p "$BACKUPS"
+  name=$(date +%Y%m%d-%H%M%S)-$1
+  [[ -e $BACKUPS/$name.tar.gz ]] && name+=-2   # two in the same second (a restore, then its undo)
+  tmp=$(mktemp "$BACKUPS/.new.XXXXXX")
+  # Links into a checkout (distro-dev) stay links; the files behind them aren't copied.
+  tar -C "$cfg" -czf "$tmp" "${dirs[@]}" 2>>"$LOG" && mv -f "$tmp" "$BACKUPS/$name.tar.gz" \
+    || { rm -f "$tmp"; return 1; }
+  find "$BACKUPS" -maxdepth 1 -name '.new.*' -mmin +60 -delete 2>/dev/null || true
+  # The newest five (names start with the time, so they sort).
+  find "$BACKUPS" -maxdepth 1 -name '*.tar.gz' -printf '%f\n' | LC_ALL=C sort -r | tail -n +6 \
+    | while IFS= read -r d; do rm -f "$BACKUPS/$d"; done
+  echo "$name"
+}
+restore_config() {
+  local cfg=${XDG_CONFIG_HOME:-$HOME/.config} name=$1 f tmp d before
+  if [[ $name = list ]]; then
+    if ! compgen -G "$BACKUPS/*.tar.gz" >/dev/null; then
+      echo "No copies of your desktop settings yet (one is taken before each update's fixes)."
+      return 0
+    fi
+    echo "Copies of ~/.config/{${BACKUP_DIRS[*]// /,}} taken before an update's fixes, newest first:"
+    find "$BACKUPS" -maxdepth 1 -name '*.tar.gz' -printf '%f\n' | LC_ALL=C sort -r | sed 's/\.tar\.gz$//; s/^/  /'
+    echo "Put one back: archelon-update --restore-config NAME (or latest)"
+    return 0
+  fi
+  [[ $name = latest ]] && name=$(find "$BACKUPS" -maxdepth 1 -name '*.tar.gz' -printf '%f\n' 2>/dev/null | LC_ALL=C sort -r | head -n 1)
+  f=$BACKUPS/${name%.tar.gz}.tar.gz
+  [[ -n $name && $name != */* && -f $f ]] || die "no copy called ${name:-latest} (archelon-update --restore-config lists them)"
+  tmp=$(mktemp -d "$cfg/.archelon-restore.XXXXXX")
+  tar -C "$tmp" -xzf "$f" || { rm -rf "$tmp"; die "couldn't read $f"; }
+  before=$(backup_config before-restore) || { rm -rf "$tmp"; die "couldn't copy your settings first; nothing changed"; }
+  # Each folder as a whole, so files a fix added go too; one rename each.
+  for d in "$tmp"/*; do
+    [[ -e $d ]] || continue
+    d=${d##*/}
+    rm -rf "$cfg/.$d.archelon-old"
+    if [[ -e $cfg/$d || -L $cfg/$d ]]; then mv -T "$cfg/$d" "$cfg/.$d.archelon-old"; fi
+    mv -T "$tmp/$d" "$cfg/$d" && rm -rf "$cfg/.$d.archelon-old"
+  done
+  rm -rf "$tmp"
+  echo "Put back your desktop settings from ${name%.tar.gz}."
+  [[ -n $before ]] && echo "What was there is kept as $before (archelon-update --restore-config $before undoes this)."
+  echo "Hyprland and the shell pick it up when you log out and back in."
+}
+if [[ -n $RESTORE ]]; then
+  [[ $DRY_RUN = 1 ]] && die "--restore-config doesn't take --dry-run; without a name it only lists"
+  restore_config "$RESTORE"
+  exit 0
+fi
+
+# ---- the update's own state (see update-state above) -----------------------------------
+# What the run before this one left: carried through the re-run after a pull.
+if [[ $DRY_RUN = 0 && -z ${ARCHELON_UPDATE_CONTINUED:-} ]]; then
+  PREV_STATE=$(state_field state) PREV_COMMIT=$(state_field commit) PREV_TIME=$(state_field time)
+  PREV_MESSAGE=$(state_field message) PREV_NOTIFIED=$(state_field notified) PREV_LOG=$(state_field log)
+  export PREV_STATE PREV_COMMIT PREV_TIME PREV_MESSAGE PREV_NOTIFIED PREV_LOG
+fi
+head_commit() { git -C "$ARCHELON_ROOT" rev-parse --short HEAD 2>/dev/null || echo none; }
+# A run that stops with an error records why, and the timer's run says so in a notification:
+# once for each new reason, not every hour it tries again.
+record_failure() {
+  local st=$1 msg notified=${PREV_NOTIFIED:-}
+  msg=$(sed -n 's/^ERROR //p' "$LOG" 2>/dev/null | tail -n 1)
+  msg=${msg%.}
+  [[ -n $msg ]] || msg="stopped (exit $st)"
+  if ((BACKGROUND)) && [[ $msg != "$notified" ]] && has_cmd notify-send; then
+    notify-send -a Archelon -u critical -i system-software-update "Archelon couldn't finish updating" \
+      "$msg. Run Update in the launcher to see it; Settings › Updates says the same." >/dev/null 2>&1 && notified=$msg
+  fi
+  state_write state=failed "commit=$(head_commit)" "time=$(date +%s)" "message=$msg" "notified=$notified" "log=$LOG"
+}
+if [[ $DRY_RUN = 0 ]]; then
+  state_write state=running "commit=$(head_commit)" "time=$(date +%s)" "message=${PREV_MESSAGE:-}" \
+    "notified=${PREV_NOTIFIED:-}" "log=$LOG"
+  # shellcheck disable=SC2154  # st is set inside the trap
+  trap 'st=$?; _cleanup; ((st == 0)) || record_failure "$st"; rm -f "$LOCK"' EXIT
 fi
 
 same_file() { [[ -f $1 && -f $2 && $(sha256sum < "$1") = "$(sha256sum < "$2")" ]]; }
@@ -214,25 +347,77 @@ describe() {
 }
 
 pull_repo() {
+  if [[ $DRY_RUN = 0 && -d $ARCHELON_ROOT/.git ]]; then
+    clear_stale_git_locks "$ARCHELON_ROOT"
+    [[ $MODE = releases ]] && resume_checkout "$ARCHELON_ROOT"
+  fi
   if [[ $MODE = releases ]]; then pull_release; else pull_main; fi
 }
+
+# A git cut off mid-fetch or mid-checkout leaves its .lock files, and every git after it
+# fails ("Unable to create ...lock: File exists"): the update would warn and stay where it
+# is forever. This update holds its own lock; a git lock goes when no git of yours runs
+# at all, or when it's over ten minutes old (a git in another repo can't hold one that long).
+clear_stale_git_locks() {
+  local r=$1 locks
+  locks=$(find "$r/.git" -path "$r/.git/objects" -prune -o -name '*.lock' -type f -print 2>/dev/null) || true
+  [[ -n $locks ]] || return 0
+  if pgrep -u "$(id -u)" -x git >/dev/null 2>&1; then
+    locks=$(find "$r/.git" -path "$r/.git/objects" -prune -o -name '*.lock' -type f -mmin +10 -print 2>/dev/null) || true
+  fi
+  [[ -n $locks ]] || return 0
+  log "removing git locks left by a git that was cut off: $(tr '\n' ' ' <<<"$locks")"
+  tr '\n' '\0' <<<"$locks" | xargs -0 rm -f --
+}
+
+# A move to a release cut off part way: git writes the release's files, then its index,
+# then HEAD, so HEAD is still the old commit and the files it had written look like local
+# changes, which the next checkout refuses ("would be overwritten") for good. git checks
+# every file it will touch before writing any, so those files had no changes of yours:
+# they go back to HEAD's, then the move starts over. Files it doesn't touch are left as
+# they are.
+resume_checkout() {
+  local r=$1 old tag head
+  [[ -f $CHECKOUT_MARK ]] || return 0
+  read -r old tag < "$CHECKOUT_MARK" || true
+  head=$(git -C "$r" rev-parse -q --verify HEAD 2>/dev/null) || true
+  if [[ -n $old && $head = "$old" ]] && git -C "$r" rev-parse -q --verify "$tag^{commit}" >/dev/null 2>&1; then
+    log "the move to $tag was cut off; putting the files it had changed back to $(git -C "$r" rev-parse --short HEAD)"
+    git -C "$r" diff --no-renames --name-only -z --diff-filter=A HEAD "$tag" \
+      | (cd "$r" && xargs -0r git rm -rqf --cached --ignore-unmatch -- >/dev/null 2>&1; true)
+    git -C "$r" diff --no-renames --name-only -z --diff-filter=A HEAD "$tag" | (cd "$r" && xargs -0r rm -f --)
+    git -C "$r" diff --no-renames --name-only -z --diff-filter=MDT HEAD "$tag" \
+      | git -C "$r" checkout -q HEAD --pathspec-from-file=- --pathspec-file-nul 2>>"$LOG" \
+      || warn "couldn't put back the files of the cut-off move to $tag; see $LOG"
+  fi
+  rm -f "$CHECKOUT_MARK"
+}
+
+# Make a copy without git history a checkout of $ARCHELON_URL (again, when a first try was
+# cut off and left a .git with no commit in it).
+init_checkout() {
+  run git -C "$1" init -q
+  git -C "$1" remote get-url origin >/dev/null 2>&1 || run git -C "$1" remote add origin "$ARCHELON_URL.git"
+}
+# A checkout with a commit (a .git whose first fetch was cut off has none).
+has_head() { [[ -d $1/.git ]] && git -C "$1" rev-parse -q --verify HEAD >/dev/null 2>&1; }
 
 # Move to the newest release, once its signature checks out (lib/releases.sh).
 pull_release() {
   step "Archelon"
   local r=$ARCHELON_ROOT old_version target tag how signers err fresh=0
   old_version=$(<"$r/VERSION")
-  if [[ ! -d $r/.git ]]; then
+  if ! has_head "$r"; then
     # A copy without git history (USB image, install-to-disk, VM test): make it a
     # checkout of the real repo in place, which keeps untracked files like prebuilt/.
+    # Also one whose first try was cut off (a .git with no commit yet).
     fresh=1
     if [[ $DRY_RUN = 1 ]]; then
       info "[dry-run] would turn ${r/#$HOME/\~} into a git checkout of $ARCHELON_URL, on its newest signed release"
       ok "not a git checkout yet"
       return 0
     fi
-    run git -C "$r" init -q
-    run git -C "$r" remote add origin "$ARCHELON_URL.git"
+    init_checkout "$r"
   fi
   if ! run git -C "$r" fetch -q --tags --force origin; then
     warn "couldn't fetch $ARCHELON_URL; using the copy in ${r/#$HOME/\~} as it is"
@@ -281,10 +466,18 @@ pull_release() {
     return 0
   fi
   if ((fresh)); then
+    # Cut off, this starts over next time: HEAD is written last, so it's still unborn.
     run git -C "$r" checkout -q -f --detach "$tag" && run git -C "$r" clean -fdq
-  elif ! run git -C "$r" checkout -q --detach "$tag"; then
-    warn "couldn't move ${r/#$HOME/\~} to $tag (local changes?); using it as it is"
-    return 0
+  else
+    # What a cut-off move needs to finish (resume_checkout).
+    mkdir -p "$STATE_DIR"
+    printf '%s %s\n' "$(git -C "$r" rev-parse HEAD)" "$tag" > "$CHECKOUT_MARK"
+    if ! run git -C "$r" checkout -q --detach "$tag"; then
+      rm -f "$CHECKOUT_MARK"
+      warn "couldn't move ${r/#$HOME/\~} to $tag (local changes?); using it as it is"
+      return 0
+    fi
+    rm -f "$CHECKOUT_MARK"
   fi
   ok "v$old_version -> $(describe), signature checked"
 }
@@ -293,16 +486,16 @@ pull_release() {
 pull_main() {
   step "Archelon"
   local r=$ARCHELON_ROOT before after old_version new_version
-  if [[ ! -d $r/.git ]]; then
+  if ! has_head "$r"; then
     # A copy without git history (USB image, install-to-disk, VM test): make it a
     # checkout of the real repo in place, which keeps untracked files like prebuilt/.
+    # Also one whose first try was cut off (a .git with no commit yet).
     if [[ $DRY_RUN = 1 ]]; then
       info "[dry-run] would turn ${r/#$HOME/\~} into a git checkout of $ARCHELON_URL"
       ok "not a git checkout yet"
       return 0
     fi
-    run git -C "$r" init -q
-    run git -C "$r" remote add origin "$ARCHELON_URL.git"
+    init_checkout "$r"
     # clean: drop files the release doesn't have (they'd block later pulls); ignored
     # ones like prebuilt/ stay.
     if run git -C "$r" fetch -q --depth 1 origin main && run git -C "$r" checkout -q -f -B main origin/main \
@@ -384,6 +577,9 @@ upgrade_system() {
     return 0
   fi
   root_ready
+  # A pacman cut off last time (killed, the power went) left its lock, and every run after
+  # would stop at "unable to lock database"; removed only when nothing is using it.
+  pacman_unlock_db
   if [[ -t 0 && $ARCHELON_SUDO = sudo ]]; then
     # In a terminal: pacman shows its list and asks, as usual.
     spin_stop
@@ -432,6 +628,18 @@ run_migrations() {
   for n in "${pending[@]}"; do
     if [[ $(migration_scope "$n") = system ]]; then take_snapshot "before Archelon's fixes ($(describe))"; break; fi
   done
+  # Your settings, before your own fixes (archelon-update --restore-config puts them back).
+  local copy
+  for n in "${pending[@]}"; do
+    if [[ $(migration_scope "$n") = user ]]; then
+      if copy=$(backup_config "before-$n"); then
+        [[ -n $copy ]] && info "your desktop settings copied ($copy); archelon-update --restore-config puts them back"
+      else
+        warn "couldn't copy your desktop settings first; carrying on (most fixes keep their own copy in ~/.config/archelon-backup)"
+      fi
+      break
+    fi
+  done
   for n in "${pending[@]}"; do
     [[ $(migration_scope "$n") = system ]] && root_ready
     run_migration "$n"
@@ -470,7 +678,7 @@ shell_key() {
 }
 
 refresh_shell() {
-  local dest=/usr/share/archelon/shell key tmp
+  local dest=${ARCHELON_SHELL_DEST:-/usr/share/archelon/shell} key tmp
   if distro_dev_active; then
     if [[ $DRY_RUN = 1 ]]; then
       info "[dry-run] would run distro-dev sync archelon (links, shell)"
@@ -483,9 +691,16 @@ refresh_shell() {
   fi
   # Built when missing too on an Archelon machine: since dms (dux-shell) went, there is no
   # other shell to fall back to.
-  [[ (-d $dest || -x /usr/local/bin/archelon-shell) && -x $ARCHELON_ROOT/shell/build.sh ]] || return 0
+  [[ (-d $dest || -d $dest.archelon-old || -x /usr/local/bin/archelon-shell) && -x $ARCHELON_ROOT/shell/build.sh ]] || return 0
+  # Cut off between the two renames below (only where mv can't swap in one step): the
+  # old build goes back first, so there is a shell even if this rebuild fails.
+  if [[ $DRY_RUN = 0 && ! -e $dest && -d $dest.archelon-old ]]; then
+    root_ready
+    as_root mv -T "$dest.archelon-old" "$dest" || warn "couldn't put back the shell from $dest.archelon-old"
+  fi
   key=$(shell_key)
-  [[ $(cat "$STATE_DIR/shell.key" 2>/dev/null) = "$key" ]] && return 0
+  # Same sources, and it's there: nothing to do. (Missing, it's built again whatever the key.)
+  [[ $(cat "$STATE_DIR/shell.key" 2>/dev/null) = "$key" && -f $dest/shell.qml ]] && return 0
   if [[ $DRY_RUN = 1 ]]; then
     info "[dry-run] would rebuild Archelon Shell into $dest"
     return 0
@@ -498,8 +713,20 @@ refresh_shell() {
     return 0
   fi
   root_ready
+  # Copied next to the installed one, then swapped in by rename: a kill or a power cut
+  # during the copy leaves the old shell as it was (and a .archelon-new the next run
+  # clears). mv --exchange swaps the two in one step; without it (coreutils before 9.5)
+  # it's two renames, and the old build waits in .archelon-old until the new one is in.
   # shellcheck disable=SC2016  # expanded by the root shell
-  as_root sh -c 'rm -rf "$1" && cp -r "$2" "$1"' sh "$dest" "$tmp/shell"
+  if ! as_root sh -c 'd=$1 n=$1.archelon-new o=$1.archelon-old
+      rm -rf "$n" && cp -r "$2" "$n" && { sync -f "$n" 2>/dev/null || :; } || { rm -rf "$n"; exit 1; }
+      if [ -d "$d" ] && mv -T --exchange "$n" "$d" 2>/dev/null; then rm -rf "$n"; exit 0; fi
+      rm -rf "$o" && { [ ! -e "$d" ] || mv -T "$d" "$o"; } || exit 1
+      if mv -T "$n" "$d"; then rm -rf "$o"; else [ ! -e "$o" ] || mv -T "$o" "$d"; exit 1; fi' sh "$dest" "$tmp/shell"; then
+    rm -rf "$tmp"
+    warn "couldn't install the new Archelon Shell (see the log); keeping the one installed"
+    return 0
+  fi
   rm -rf "$tmp"
   echo "$key" > "$STATE_DIR/shell.key"
   # A running shell is restarted, or the old one stays in memory. Before Archelon ran
@@ -556,6 +783,16 @@ main() {
       ARCHELON_DIR=$ARCHELON_ROOT ARCHELON_UPDATE_CONTINUED=1 ARCHELON_UPDATE_FROM=$start_commit exec "$next" "${args[@]}"
     fi
   fi
+  # From the timer, after a run that failed on this same commit: once every six hours, not
+  # hourly (a password dialog you closed, or a broken fix, fails the same way each time). A
+  # new release, or Update run by hand, tries at once.
+  if ((BACKGROUND)) && [[ $DRY_RUN = 0 && ${PREV_STATE:-} = failed && ${PREV_COMMIT:-} = "$(head_commit)" ]] \
+     && (( $(date +%s) - ${PREV_TIME:-0} < 6 * 3600 )); then
+    log "the last run failed on this commit less than six hours ago ($PREV_MESSAGE); trying again later"
+    state_write state=failed "commit=$PREV_COMMIT" "time=$PREV_TIME" "message=$PREV_MESSAGE" "notified=${PREV_NOTIFIED:-}" "log=${PREV_LOG:-}"
+    trap '_cleanup; rm -f "$LOCK"' EXIT
+    exit 0
+  fi
   ((UPGRADE)) && upgrade_system
   run_migrations
   firmware_note
@@ -570,11 +807,13 @@ main() {
   refresh_self
   refresh_shell
   [[ $STEP_OPEN = 1 ]] && ok ""
-  # From the timer: a notification when this computer moved on, else nothing.
+  # From the timer: a notification when this computer moved on, or when it finished an
+  # update it had said it couldn't finish; else nothing.
   if ((BACKGROUND)) && [[ $DRY_RUN = 0 ]] && has_cmd notify-send \
-     && [[ $(git -C "$ARCHELON_ROOT" rev-parse --short HEAD 2>/dev/null) != "$start_commit" ]]; then
+     && [[ $(git -C "$ARCHELON_ROOT" rev-parse --short HEAD 2>/dev/null) != "$start_commit" || -n ${PREV_NOTIFIED:-} ]]; then
     notify-send -a Archelon -i system-software-update "Archelon updated" "Now $(describe)." || true
   fi
+  [[ $DRY_RUN = 1 ]] || rm -f "$UPDATE_STATE"
   if [[ $DRY_RUN = 1 ]]; then
     printf '\n  Dry run finished. Nothing was changed.\n\n'
   else
