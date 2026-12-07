@@ -18,11 +18,16 @@ fi
 qml=$ui/files.qml
 [ -f "$qml" ] || { echo "archelon-files: no Files at $qml (run archelon-update)" >&2; exit 1; }
 
-# Relative paths from here; URIs are decoded by Files.
+# Relative paths from here; URIs (scheme://..., so never "-x://") are decoded by Files.
+# They go on as lines, so a path with a newline in it can't be passed: it's left out
+# rather than opened as two other paths.
+nl='
+'
 paths=
 for p in "$@"; do
   case $p in
-    /*|*://*|trash:|recent:) ;;
+    *"$nl"*) echo "archelon-files: left out a path with a newline in it" >&2; continue ;;
+    /*|[A-Za-z]*://*|trash:|recent:) ;;
     *) p=$PWD/$p ;;
   esac
   paths="$paths$p
@@ -43,9 +48,13 @@ open_in_running() {
 
 running && open_in_running && exit 0
 
-# Two at once (a double-click and a key): one starts Files, the other waits for it.
-lock=${XDG_RUNTIME_DIR:-/tmp}/archelon-files.lock
-exec 9>"$lock"
+# Two at once (a double-click and a key): one starts Files, the other waits for it. The
+# lock is in a folder only you can write (never a shared /tmp name someone else could
+# make first), opened without truncating.
+lockdir=${XDG_RUNTIME_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}}
+mkdir -p "$lockdir" 2>/dev/null
+lock=$lockdir/archelon-files.lock
+exec 9>>"$lock"
 flock -w 5 9 2>/dev/null
 if running; then
   open_in_running

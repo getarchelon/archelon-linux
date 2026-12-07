@@ -48,8 +48,18 @@ Singleton {
         command: [root.opPath, "watch"]
         stdinEnabled: true
         running: root.opAvailable && root._watchCount > 0
+        // Paths go both ways as JSON strings, one per line: a name may hold a newline.
         stdout: SplitParser {
-            onRead: line => root._folderChanged(line)
+            onRead: line => {
+                let path;
+                try {
+                    path = JSON.parse(line);
+                } catch (e) {
+                    return;
+                }
+                if (typeof path === "string")
+                    root._folderChanged(path);
+            }
         }
         onRunningChanged: {
             if (!running)
@@ -61,14 +71,14 @@ Singleton {
                 if (seen[p] || root.isVirtual(p))
                     continue;
                 seen[p] = true;
-                watcher.write("add " + p + "\n");
+                watcher.write("add " + JSON.stringify(p) + "\n");
             }
         }
     }
 
     function _follow(path) {
         if (watcher.running && !isVirtual(path))
-            watcher.write("add " + path + "\n");
+            watcher.write("add " + JSON.stringify(path) + "\n");
     }
 
     function _unfollow(path) {
@@ -77,7 +87,7 @@ Singleton {
                 return;
         }
         if (watcher.running)
-            watcher.write("del " + path + "\n");
+            watcher.write("del " + JSON.stringify(path) + "\n");
     }
 
     function _folderChanged(path) {
@@ -139,8 +149,11 @@ Singleton {
         Proc.runCommand(null, ["test", "-x", opPath], (output, code) => root.opAvailable = code === 0, 0);
     }
 
-    // find's line per entry: type, target type, size, mtime, ctime, mode, owner, name.
-    readonly property string _format: "%y\\t%Y\\t%s\\t%T@\\t%C@\\t%m\\t%u\\t%f\\n"
+    // find's record per entry: type, target type, size, mtime, ctime, mode, owner, name,
+    // ended by a NUL. _escape turns each record into one line: a backslash or a newline in
+    // a name becomes \\ or \n (a name may hold either; _entry(line, dir, true) undoes it).
+    readonly property string _format: "%y\\t%Y\\t%s\\t%T@\\t%C@\\t%m\\t%u\\t%f\\0"
+    readonly property string _escape: "sed -z 's/\\\\/\\\\\\\\/g; s/\\n/\\\\n/g' | tr '\\0' '\\n'"
 
     function _errorFor(output) {
         const m = /^@@(E[A-Z]+)/.exec(output || "");
@@ -263,11 +276,12 @@ Singleton {
             "otf": "font/otf"
         })
 
-    function _entry(line, dir) {
+    function _entry(line, dir, escaped) {
         const f = line.split("\t");
         if (f.length < 8)
             return null;
-        const name = f.slice(7).join("\t");
+        const joined = f.slice(7).join("\t");
+        const name = escaped ? joined.replace(/\\(.)/g, (m, c) => c === "n" ? "\n" : c) : joined;
         if (name === "" || name === "." || name === "..")
             return null;
         const isSymlink = f[0] === "l";
@@ -411,7 +425,7 @@ Singleton {
     }
 
     function _listFolder(path, callback) {
-        const script = 'cd -- "$1" 2>/dev/null || { if [ -e "$1" ]; then [ -d "$1" ] && echo @@EACCES || echo @@ENOTDIR; else echo @@ENOENT; fi; exit 0; }; find . -mindepth 1 -maxdepth 1 -printf "$2" 2>/dev/null; exit 0';
+        const script = 'cd -- "$1" 2>/dev/null || { if [ -e "$1" ]; then [ -d "$1" ] && echo @@EACCES || echo @@ENOTDIR; else echo @@ENOENT; fi; exit 0; }; find . -mindepth 1 -maxdepth 1 -printf "$2" 2>/dev/null | ' + _escape + '; exit 0';
         Proc.runCommand(null, ["sh", "-c", script, "files", path, _format], (output, exitCode) => {
             const code = _errorFor(output);
             if (code) {
@@ -420,7 +434,7 @@ Singleton {
             }
             const entries = [];
             for (const line of (output || "").split("\n")) {
-                const e = line ? _entry(line, path) : null;
+                const e = line ? _entry(line, path, true) : null;
                 if (e)
                     entries.push(e);
             }
@@ -566,7 +580,7 @@ Singleton {
     }
 
     function stat(path, callback) {
-        const script = '[ -e "$1" ] || [ -L "$1" ] || { echo @@ENOENT; exit 0; }; find "$1" -maxdepth 0 -printf "$2" 2>/dev/null || echo @@EACCES';
+        const script = '[ -e "$1" ] || [ -L "$1" ] || { echo @@ENOENT; exit 0; }; { find "$1" -maxdepth 0 -printf "$2" 2>/dev/null || printf "@@EACCES\\0"; } | ' + _escape;
         Proc.runCommand(null, ["sh", "-c", script, "files", path, _format], (output, exitCode) => {
             const code = _errorFor(output);
             if (code) {
@@ -576,7 +590,7 @@ Singleton {
             const line = (output || "").split("\n")[0] || "";
             const slash = path.replace(/\/+$/, "").lastIndexOf("/");
             const dir = slash > 0 ? path.substring(0, slash) : "/";
-            const e = _entry(line, dir);
+            const e = _entry(line, dir, true);
             if (!e) {
                 callback(_fail("EIO"));
                 return;

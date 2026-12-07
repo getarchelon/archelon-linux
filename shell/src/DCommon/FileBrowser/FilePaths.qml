@@ -18,11 +18,20 @@ Singleton {
         const text = String(value ?? "");
         if (!text.startsWith("file://"))
             return text;
+        // file:///path or file://localhost/path. Another host isn't a file here, and a URI
+        // that decodes to a NUL or to something relative ("file://x/y") is no path at all.
+        let rest = text.substring(7);
+        if (rest.startsWith("localhost/"))
+            rest = rest.substring(9);
+        if (!rest.startsWith("/"))
+            return "";
+        let path;
         try {
-            return decodeURIComponent(text.substring(7));
+            path = decodeURIComponent(rest);
         } catch (e) {
-            return text.substring(7);
+            path = rest;
         }
+        return path.indexOf("\0") >= 0 ? "" : path;
     }
 
     function expandTilde(path) {

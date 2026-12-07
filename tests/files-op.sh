@@ -52,6 +52,11 @@ out=$(echo "replace all" | "$op" copy "$D" "$S/a.txt" "$S/folder")
 expect "an answer for all of them asks once" "$(grep -c conflict <<<"$out") $(cat "$D/a.txt") $(cat "$D/folder/b.txt")" "1 one two"
 out=$(echo cancel | "$op" copy "$D" "$S/a.txt")
 expect "cancel" "$(result cancelled <<<"$out")" "true"
+echo keep >"$D/a.txt"
+out=$(printf 'rm -rf /\n' | "$op" copy "$D" "$S/a.txt")
+expect "an answer it can't read skips (never replaces)" "$(cat "$D/a.txt")" "keep"
+out=$(printf '\n' | "$op" copy "$D" "$S/a.txt")
+expect "an empty answer skips" "$(cat "$D/a.txt")" "keep"
 
 echo "== move"
 reset
@@ -97,10 +102,53 @@ expect "beside one that's back already" "$(cat "$S/a (2).txt")" "again"
 "$op" trash "$S/a.txt" >/dev/null; "$op" empty-trash >/dev/null
 expect "empty" "$(ls -A "$T/files" "$T/info" | grep -vc ':$' | tr -d ' ')" "1"
 
+echo "== trash: what can't go, names that escape"
+reset
+out=$("$op" trash "$HOME")
+expect "never your home folder" "$(result errors <<<"$out" | grep -c EPERM) $([[ -d $HOME/.local ]] && echo kept)" "1 kept"
+ln -s "$HOME" "$S/homelink"
+"$op" trash "$S/homelink" >/dev/null
+expect "a link to it is only a link" "$([[ -L $S/homelink ]] && echo there || echo trashed) $([[ -d $HOME/.local ]] && echo kept)" "trashed kept"
+"$op" empty-trash >/dev/null
+out=$("$op" restore .. . "")
+expect "restore: '..', '.' and '' are no trash names" "$(result errors <<<"$out" | grep -o EINVAL | wc -l | tr -d ' ') $([[ -d $T ]] && echo kept)" "3 kept"
+mkdir -p "$T/files" "$T/info"
+for n in rel dots; do echo planted >"$T/files/$n"; done
+printf '[Trash Info]\nPath=planted-here\nDeletionDate=2026-01-01T00:00:00\n' >"$T/info/rel.trashinfo"
+printf '[Trash Info]\nPath=%s/x/../../escaped\nDeletionDate=2026-01-01T00:00:00\n' "$S" >"$T/info/dots.trashinfo"
+out=$(cd "$S" && "$op" restore rel dots)
+expect "restore: a relative or '..' Path= goes nowhere" "$(result errors <<<"$out" | grep -o EINVAL | wc -l | tr -d ' ') $(ls "$S" | grep -c planted) $([[ -e $TMP/escaped ]] && echo escaped || echo stayed)" "2 0 stayed"
+"$op" empty-trash >/dev/null
+
 echo "== delete"
 reset
 "$op" delete "$S/folder" "$S/a.txt" >/dev/null
 expect "for good" "$(ls "$S")" "link"
+reset; mkdir -p "$TMP/target"; echo precious >"$TMP/target/p.txt"; ln -s "$TMP/target" "$S/dirlink"
+"$op" delete "$S/dirlink/" >/dev/null
+expect "'link/' deletes the link, not what it points at" "$([[ -L $S/dirlink ]] && echo link-left || echo link-gone) $(cat "$TMP/target/p.txt")" "link-gone precious"
+out=$("$op" delete "$HOME" "$HOME/")
+expect "never your home folder" "$(result errors <<<"$out" | grep -o EPERM | wc -l | tr -d ' ') $([[ -d $HOME/.local ]] && echo kept)" "2 kept"
+
+echo "== names that could confuse the app"
+reset
+odd=$'we"ird\nname\\ {"result": 1}'
+echo odd >"$S/$odd"
+out=$("$op" copy "$D" "$S/$odd")
+expect "every line is one JSON object" "$(python3 -c 'import json,sys; [json.loads(l) for l in sys.stdin]; print("ok")' <<<"$out" 2>&1)" "ok"
+expect "and the name comes back whole" "$(result created <<<"$out" | python3 -c 'import json,sys; print(json.load(sys.stdin)[0] == sys.argv[1])' "$D/$odd")" "True"
+echo dash >"$S/-rf"
+out=$("$op" trash "$S/-rf"); out2=$("$op" delete "$D/$odd")
+expect "names starting with '-'" "$([[ -e $S/-rf || -e $D/$odd ]] && echo left || echo gone)" "gone"
+"$op" empty-trash >/dev/null
+
+echo "== apps"
+out=$("$op" set-default $'x.desktop\nimage/png=evil.desktop' "$S/a.txt" 2>&1)
+expect "set-default takes only a desktop file id" "$(result errors <<<"$out" | grep -c ENOENT)" "1"
+out=$("$op" set-default ../../evil.desktop "$S/a.txt" 2>&1)
+expect "  no paths" "$(result errors <<<"$out" | grep -c ENOENT)" "1"
+out=$("$op" open-with --help.desktop "$S/a.txt" 2>&1)
+expect "open-with too" "$(result errors <<<"$out" | grep -c ENOENT)" "1"
 
 echo "== archives"
 if command -v bsdtar >/dev/null; then
@@ -112,6 +160,91 @@ if command -v bsdtar >/dev/null; then
   "$op" compress "$D/one.tar.gz" "$S/folder" >/dev/null; mkdir -p "$D/x"; mv "$D/one.tar.gz" "$D/x/"
   out=$("$op" extract "$D/x/one.tar.gz")
   expect "one folder inside: just that folder" "$(result created <<<"$out")" "[\"$D/x/folder\"]"
+
+  echo "== archives: hostile ones"
+  # Archives an attacker would make, built with Python's tarfile and zipfile.
+  A=$TMP/arch; V=$TMP/victim; rm -rf "$A" "$V"; mkdir -p "$A" "$V"; echo secret >"$V/v.txt"
+  python3 -I - "$A" "$V/v.txt" <<'PY'
+import io, sys, tarfile, zipfile
+out, victim = sys.argv[1], sys.argv[2]
+def tar(name, entries):
+    with tarfile.open(f"{out}/{name}", "w") as t:
+        for e in entries:
+            n, kind, extra = e[0], e[1], (e[2] if len(e) > 2 else b"x")
+            ti = tarfile.TarInfo(n)
+            if kind == "f":
+                ti.size = len(extra); t.addfile(ti, io.BytesIO(extra))
+            elif kind == "d":
+                ti.type = tarfile.DIRTYPE; ti.mode = extra; t.addfile(ti)
+            elif kind == "fifo":
+                ti.type = tarfile.FIFOTYPE; t.addfile(ti)
+            else:
+                ti.type = tarfile.SYMTYPE if kind == "l" else tarfile.LNKTYPE
+                ti.linkname = extra; t.addfile(ti)
+# Paths that climb out, absolute paths, hard links to a file outside: bsdtar refuses them.
+tar("climb.tar", [("ok.txt", "f"), ("../../climbed.txt", "f"), ("/tmp/files-op-abs.txt", "f"),
+                  ("hard", "h", victim), ("hard2", "h", "../victim/v.txt")])
+# Links out, written into and through: what bsdtar lets by, and files-op takes out.
+tar("links.tar", [("pkg/", "d", 0o755),("pkg/ok.txt", "f", b"fine"), ("pkg/in", "l", "ok.txt"),
+                  ("pkg/hard", "h", "pkg/ok.txt"), ("pkg/out", "l", "../../victim"),
+                  ("pkg/abs", "l", "/etc/passwd"), ("pkg/up", "l", "../pkg/ok.txt"),
+                  ("pkg/dot", "l", "."), ("pkg/sneaky", "l", "dot/../x"), ("pkg/fifo", "fifo")])
+tar("through.tar", [("lnk", "l", "../victim"), ("lnk/v.txt", "f", b"overwritten")])
+# Folders it may not write or even enter once unpacked.
+tar("ro.tar", [("ro/", "d", 0o555), ("ro/ok", "f"), ("ro/out", "l", "../../victim")])
+tar("locked.tar", [("locked/", "d", 0), ("locked/big", "f", b"\0" * (2 << 20))])
+with zipfile.ZipFile(f"{out}/climb.zip", "w") as z:
+    z.writestr("../../zipclimbed.txt", "x"); z.writestr("ok.txt", "y")
+with zipfile.ZipFile(f"{out}/bomb.zip", "w", zipfile.ZIP_DEFLATED) as z:
+    z.writestr("zeros", b"\0" * (8 << 20))
+with zipfile.ZipFile(f"{out}/many.zip", "w") as z:
+    for i in range(60): z.writestr(f"f{i}", "")
+with zipfile.ZipFile(f"{out}/deep.zip", "w") as z:
+    z.writestr("/".join(["d"] * 40) + "/f", "")
+PY
+  leftovers() { find "$A" -maxdepth 1 -name '.extracting-*' | wc -l | tr -d ' '; }
+  out=$("$op" extract "$A/climb.tar" "$A/climb.zip")
+  expect "climbing out, absolute, hard links out: refused" "$(result errors <<<"$out" | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))') $(result created <<<"$out")" "2 []"
+  expect "  nothing written outside, nothing left behind" "$(ls "$TMP" | grep -c climbed)$([[ -e /tmp/files-op-abs.txt ]] && echo ' abs') $(cat "$V/v.txt") $(leftovers)" "0 secret 0"
+  out=$("$op" extract "$A/through.tar")
+  expect "never through a link" "$(cat "$V/v.txt") $(result created <<<"$out") $(leftovers)" "secret [] 0"
+  out=$("$op" extract "$A/links.tar")
+  P=$A/pkg
+  expect "links leading out are taken out" "$(cd "$P" && ls | sort | tr '\n' ' ')" "dot hard in ok.txt "
+  expect "  links inside stay, and work" "$(cat "$P/in") $(cat "$P/hard")" "fine fine"
+  expect "  and it says what it left out" "$(result errors <<<"$out" | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["error"])')" "Left out 4 links leading outside it, 1 device files or pipes"
+  out=$("$op" extract "$A/ro.tar")
+  expect "a read-only folder: the link out still goes, the folder stays read-only" "$(ls "$A/ro") $(stat -c %a "$A/ro" 2>/dev/null || stat -f %Lp "$A/ro")" "ok 555"
+  chmod 755 "$A/ro"; rm -rf "$A/ro"
+  out=$(FILES_OP_EXTRACT_MAX_BYTES=1000000 "$op" extract "$A/locked.tar")
+  expect "too big inside a folder it can't enter: still cleaned up" "$(result errors <<<"$out" | grep -c EFBIG) $(leftovers)" "1 0"
+  out=$(FILES_OP_EXTRACT_MAX_BYTES=1000000 "$op" extract "$A/bomb.zip")
+  expect "a zip bomb: stopped at the size limit" "$(result errors <<<"$out" | grep -c EFBIG) $(result created <<<"$out") $(leftovers) $(ls "$A" | grep -c zeros)" "1 [] 0 0"
+  out=$(FILES_OP_EXTRACT_MAX_ENTRIES=50 "$op" extract "$A/many.zip")
+  expect "  at the file count" "$(result errors <<<"$out" | grep -c 'too many') $(result created <<<"$out") $(leftovers)" "1 [] 0"
+  out=$(FILES_OP_EXTRACT_MAX_DEPTH=20 "$op" extract "$A/deep.zip")
+  expect "  at the folder depth" "$(result errors <<<"$out" | grep -c 'too deep') $(result created <<<"$out") $(leftovers)" "1 [] 0"
+  out=$("$op" extract "$A/bomb.zip")
+  expect "  and under the default limits it unpacks" "$(result created <<<"$out")" "[\"$A/zeros\"]"
+  mkdir -p "$A/ro"; cp "$A/many.zip" "$A/ro/"; chmod 555 "$A/ro"
+  out=$("$op" extract "$A/ro/many.zip" 2>&1)
+  expect "a folder it can't write: an error, not a crash" "$(result errors <<<"$out" | grep -c EACCES)" "1"
+  chmod 755 "$A/ro"
+  mkfifo "$A/fifo.zip"
+  out=$("$op" extract "$A/fifo.zip")
+  expect "a FIFO named like an archive isn't read" "$(result errors <<<"$out" | grep -c EINVAL)" "1"
+
+  echo "== archives: odd names, big folders"
+  reset; echo at >"$S/@a.txt"
+  out=$("$op" compress "$D/at.zip" "$S/@a.txt")
+  expect "a file named '@...' is the file (not an archive to read)" "$(result created <<<"$out") $(bsdtar -xOf "$D/at.zip")" "[\"$D/at.zip\"] at"
+  mkdir -p "$S/many"; for i in $(seq 1 6000); do : >"$S/many/a-longish-file-name-number-$i"; done
+  "$op" compress "$D/many.zip" "$S/many" >"$TMP/c.out" & pid=$!
+  for _ in $(seq 1 300); do kill -0 $pid 2>/dev/null || break; sleep 0.1; done
+  if kill -0 $pid 2>/dev/null; then kill $pid; fi; wait $pid 2>/dev/null
+  expect "thousands of files don't fill bsdtar's pipe" "$(result created <"$TMP/c.out")" "[\"$D/many.zip\"]"
+  out=$("$op" extract "$D/many.zip")
+  expect "  and come back" "$(ls "$D/many" | wc -l | tr -d ' ') $(grep -c progress <<<"$out" | awk '{print ($1 > 0)}')" "6000 1"
 else
   echo "  skip  no bsdtar"
 fi
@@ -125,17 +258,75 @@ expect "search, any case, in subfolders" "$(grep found <<<"$out" | python3 -c 'i
 touch "$S/.secret-b.txt"
 out=$("$op" search "$S" "*.txt" --hidden)
 expect "a pattern, hidden files too" "$(result count <<<"$out")" "4"
+mkdir -p "$S/loop"; ln -s .. "$S/loop/up"; ln -s "$S" "$S/loop/abs"
+mkdir -p "$S/d1/d2/d3/d4"; touch "$S/d1/d2/d3/d4/deepfile"
+out=$("$op" search "$S" deepfile)
+expect "links (a loop) aren't followed" "$(result count <<<"$out")" "1"
+out=$(FILES_OP_SEARCH_DEPTH=2 "$op" search "$S" deepfile)
+expect "nor deeper than the limit" "$(result count <<<"$out")" "0"
+
+echo "== thumbnails"
+reset; mkdir -p "$TMP/bin"; printf '%%PDF-1.4 not really\n' >"$S/doc.pdf"
+thumbs() { find "$XDG_CACHE_HOME/thumbnails" -type f 2>/dev/null | sort | tr '\n' ' '; }
+stub() { printf '#!/bin/sh\n%s\n' "$1" >"$TMP/bin/pdftoppm"; chmod +x "$TMP/bin/pdftoppm"; }
+# pdftoppm ... PATH PREFIX writes PREFIX.png
+stub 'for a; do p=$a; done; printf "\\211PNG half" >"$p.png"; exit 1'
+out=$(PATH=$TMP/bin:$PATH "$op" thumb 128 "$S/doc.pdf")
+expect "a helper that fails: no thumbnail, no temp file" "$(result results <<<"$out") $(thumbs)" "[] "
+stub 'sleep 30'
+start=$(date +%s); out=$(PATH=$TMP/bin:$PATH FILES_OP_THUMB_TIMEOUT=1 "$op" thumb 128 "$S/doc.pdf"); took=$(( $(date +%s) - start ))
+expect "one that hangs is stopped at the timeout" "$(result results <<<"$out") $(thumbs) $((took < 10))" "[]  1"
+stub 'for a; do p=$a; done; printf "not a png" >"$p.png"; exit 0'
+out=$(PATH=$TMP/bin:$PATH "$op" thumb 128 "$S/doc.pdf")
+expect "output that isn't a PNG isn't kept" "$(result results <<<"$out") $(thumbs)" "[] "
+stub 'for a; do p=$a; done; printf "\\211PNG\\r\\n\\032\\nrest" >"$p.png"'
+out=$(PATH=$TMP/bin:$PATH "$op" thumb 128 "$S/doc.pdf")
+expect "a good one is" "$(result results <<<"$out" | grep -c thumbnail) $(thumbs | wc -w | tr -d ' ')" "1 1"
+rm -rf "$TMP/bin"
 
 echo "== watch"
 if [[ $(uname) == Linux ]]; then
   reset
-  coproc W { "$op" watch; }
-  echo "add $S" >&"${W[1]}"; sleep 0.3
+  nlS=$S/$'two\nlines'; mkdir -p "$nlS"
+  # Two FIFOs rather than coproc, so bash 3.2 (macOS) can still read this file.
+  mkfifo "$TMP/w.in" "$TMP/w.out"
+  "$op" watch <"$TMP/w.in" >"$TMP/w.out" & wpid=$!
+  exec 7>"$TMP/w.in" 8<"$TMP/w.out"
+  printf 'add %s\n' "$(python3 -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$S")" >&7
+  printf 'add %s\n' "$(python3 -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$nlS")" >&7
+  printf 'add "not json\n\n%s\n' "garbage" >&7; sleep 0.3
   touch "$S/new"
-  read -r -t 3 changed <&"${W[0]}"
-  expect "says when a folder changes" "${changed:-}" "$S"
-  exec {W[1]}>&-; wait "$W_PID" 2>/dev/null
-  expect "ends when the app goes" "$?" "0"
+  read -r -t 3 changed <&8
+  expect "says when a folder changes (as a JSON string)" "${changed:-}" "\"$S\""
+  touch "$nlS/new"
+  read -r -t 3 changed <&8
+  expect "a folder with a newline in its name is one line" "$(python3 -c 'import json,sys; print(json.loads(sys.argv[1]) == sys.argv[2])' "${changed:-0}" "$nlS")" "True"
+  exec 7>&-; wait "$wpid" 2>/dev/null
+  expect "ends when the app goes (bad lines didn't stop it before)" "$?" "0"
+  exec 8<&-
+fi
+
+echo "== archelon-files"
+# quickshell is a stand-in: Files "runs", and each ipc call is written down.
+mkdir -p "$TMP/qs/bin" "$TMP/qs/ui"; touch "$TMP/qs/ui/files.qml"
+cat >"$TMP/qs/bin/quickshell" <<'QS'
+#!/bin/sh
+case $1 in
+  list) [ -e "$QS_RUNNING" ] && echo "Instance x" ;;
+  ipc) shift 6; printf '[%s]\n' "$@" >>"$QS_LOG" ;;
+  *) : >"$QS_RUNNING" ;;
+esac
+QS
+chmod +x "$TMP/qs/bin/quickshell"
+af=$root/system/usr/local/bin/archelon-files
+export QS_LOG=$TMP/qs/log QS_RUNNING=$TMP/qs/running
+: >"$QS_RUNNING"
+(cd "$S" && PATH=$TMP/qs/bin:$PATH ARCHELON_SHELL_DIR=$TMP/qs/ui "$af" rel "-x://y" "file:///a%20b" $'new\nline' 2>/dev/null)
+expect "relative, '-x://' (a path, not an option), URIs as they are, newline paths left out" "$(tr '\n' ' ' <"$QS_LOG")" "[$S/rel] [$S/-x://y] [file:///a%20b] "
+if command -v flock >/dev/null && command -v setsid >/dev/null; then
+  rm -f "$QS_RUNNING"
+  (unset XDG_RUNTIME_DIR; PATH=$TMP/qs/bin:$PATH ARCHELON_SHELL_DIR=$TMP/qs/ui "$af" >/dev/null 2>&1)
+  expect "without XDG_RUNTIME_DIR the lock is in your cache, not /tmp" "$([[ -e $XDG_CACHE_HOME/archelon-files.lock ]] && echo cache)" "cache"
 fi
 
 echo
