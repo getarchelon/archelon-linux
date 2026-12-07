@@ -16,6 +16,10 @@ expect() {
 }
 # The last line's "result", or a key of it.
 result() { tail -n1 | python3 -c 'import json,sys; r=json.load(sys.stdin)["result"]; k=sys.argv[1:]; print(json.dumps(r[k[0]] if k else r))' "$@"; }
+# What a folder holds, one name a line, sorted (a glob, not ls: shellcheck SC2012).
+names() { local f; for f in "$1"/*; do [[ -e $f || -L $f ]] && printf '%s\n' "${f##*/}"; done; }
+# How many entries of folder $1 start with $2 (all of them without it, hidden ones too).
+count() { local f; shopt -s nullglob dotglob; f=("$1/${2:-}"*); shopt -u nullglob dotglob; echo "${#f[@]}"; }
 
 S=$TMP/src D=$TMP/dest
 reset() { rm -rf "$S" "$D"; mkdir -p "$S/folder/inner" "$D"; echo one >"$S/a.txt"; echo two >"$S/folder/b.txt"
@@ -33,7 +37,7 @@ echo "== copy into the same folder"
 out=$("$op" copy "$S" "$S/a.txt")
 expect "a copy beside it" "$(cat "$S/a (copy).txt")" "one"
 out=$("$op" copy "$S" "$S/a.txt")
-expect "then a second copy" "$(ls "$S" | grep -c 'a (copy')" "2"
+expect "then a second copy" "$(count "$S" 'a (copy')" "2"
 
 echo "== clashes"
 reset; echo old >"$D/a.txt"
@@ -85,9 +89,9 @@ echo "== trash"
 reset
 out=$("$op" trash "$S/a.txt" "$S/folder")
 T=$XDG_DATA_HOME/Trash
-expect "into the trash, with where it came from" "$(ls "$T/files" | sort | tr '\n' ' ')$(grep -h ^Path= "$T/info/a.txt.trashinfo")" "a.txt folder Path=$S/a.txt"
+expect "into the trash, with where it came from" "$(names "$T/files" | tr '\n' ' ')$(grep -h ^Path= "$T/info/a.txt.trashinfo")" "a.txt folder Path=$S/a.txt"
 echo again >"$S/a.txt"; "$op" trash "$S/a.txt" >/dev/null
-expect "a second one with the same name" "$(ls "$T/files" | sort | tr '\n' ' ')" "a.2.txt a.txt folder "
+expect "a second one with the same name" "$(names "$T/files" | tr '\n' ' ')" "a.2.txt a.txt folder "
 out=$("$op" trash-info)
 expect "lists it" "$(result items <<<"$out" | python3 -c 'import json,sys; print(sorted(i["original"] for i in json.load(sys.stdin)))')" "['$S/a.txt', '$S/a.txt', '$S/folder']"
 out=$("$op" restore a.txt folder)
@@ -95,7 +99,7 @@ expect "puts back" "$(cat "$S/a.txt") $(cat "$S/folder/b.txt")" "one two"
 "$op" restore a.2.txt >/dev/null
 expect "beside one that's back already" "$(cat "$S/a (2).txt")" "again"
 "$op" trash "$S/a.txt" >/dev/null; "$op" empty-trash >/dev/null
-expect "empty" "$(ls -A "$T/files" "$T/info" | grep -vc ':$' | tr -d ' ')" "1"
+expect "empty" "$(count "$T/files") $(count "$T/info")" "0 0"
 
 echo "== delete"
 reset
@@ -134,7 +138,7 @@ if [[ $(uname) == Linux ]]; then
   touch "$S/new"
   read -r -t 3 changed <&"${W[0]}"
   expect "says when a folder changes" "${changed:-}" "$S"
-  exec {W[1]}>&-; wait "$W_PID" 2>/dev/null
+  wfd=${W[1]}; exec {wfd}>&-; wait "$W_PID" 2>/dev/null
   expect "ends when the app goes" "$?" "0"
 fi
 
