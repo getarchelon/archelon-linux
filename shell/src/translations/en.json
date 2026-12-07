@@ -32104,10 +32104,10 @@
     ]
   },
   {
-    "term": "tmux, zellij, and herdr sessions",
-    "context": "tmux, zellij, and herdr sessions",
+    "term": "tmux and zellij sessions",
+    "context": "tmux and zellij sessions",
     "reference": "Common/SettingsTabs.qml:631",
-    "comment": "settings page description for terminal multiplexer sessions; tmux, zellij, and herdr are product names",
+    "comment": "settings page description for terminal multiplexer sessions; tmux and zellij are product names",
     "tags": [
       "shell"
     ]
