@@ -20,8 +20,14 @@ chmod +x "$TMP/bin/fake-sudo"
 export ARCHELON_SUDO=$TMP/bin/fake-sudo ARCHELON_OS_RELEASE=$TMP/os-release ARCHELON_SELF=$TMP/self \
   MIGRATIONS_DIR=$TMP/no-migrations MIGRATION_STATE=$TMP/m/user MIGRATION_SYSTEM_STATE=$TMP/m/system \
   MIGRATION_LEGACY_STATE=$TMP/m/old MIGRATION_LEGACY_SYSTEM_STATE=$TMP/m/oldsys
+# On an Archelon machine the updater rebuilds the shell: into the temp folder, from fonts
+# already "cached", so nothing is downloaded.
+export ARCHELON_SHELL_DEST=$TMP/shell-dest
+FONTS=$(sed -n 's/^FONTS_SHA=//p' "$SRC/shell/build.sh")
+mkdir -p "$XDG_CACHE_HOME/archelon/shell-fonts-$FONTS" && touch "$XDG_CACHE_HOME/archelon/shell-fonts-$FONTS/.complete"
 
 FAILS=0 COUNT=0
+flat() { tr "\n" " " | sed "s/ $//"; }
 expect() {   # expect LABEL GOT WANT
   COUNT=$((COUNT + 1))
   if [[ $2 == "$3" ]]; then printf '  ok    %s\n' "$1"
@@ -124,6 +130,63 @@ mkdir -p "$F/prebuilt" && echo keep > "$F/prebuilt/shell.key"
 update "$F"
 expect "becomes a checkout of its release" "$(at "$F")" "9.5.0 v9.5.0"
 expect "ignored files like prebuilt/ stay" "$(cat "$F/prebuilt/shell.key" 2>/dev/null)" keep
+
+echo "== cut off (kill -9): mid-fetch, mid-checkout, before the first commit"
+LOCK=$XDG_STATE_HOME/archelon/update.pid
+REALGIT=$(command -v git)
+mkdir -p "$TMP/gitwrap"
+# A git that, once, leaves what a killed git leaves, and kills the updater with it.
+cat > "$TMP/gitwrap/git" <<EOF
+#!/bin/sh
+r=\$2
+case " \$* " in
+  *" fetch "*)
+    if [ -e "$TMP/cut-fetch" ]; then
+      rm -f "$TMP/cut-fetch"
+      : > "\$r/.git/refs/tags/\$(cat "$TMP/cut-tag").lock"
+      kill -9 "\$(cat "$LOCK")"; exit 137
+    fi ;;
+  *" checkout -q --detach v"*)
+    if [ -e "$TMP/cut-checkout" ]; then
+      rm -f "$TMP/cut-checkout"
+      for a; do t=\$a; done
+      "$REALGIT" -C "\$r" show "\$t:VERSION" > "\$r/VERSION"
+      "$REALGIT" -C "\$r" show "\$t:new-in-97" > "\$r/new-in-97"
+      : > "\$r/.git/index.lock"
+      kill -9 "\$(cat "$LOCK")"; exit 137
+    fi ;;
+esac
+exec "$REALGIT" "\$@"
+EOF
+chmod +x "$TMP/gitwrap/git"
+status_field() { ARCHELON_DIR=$I "$I/system/usr/local/bin/archelon-update" --status | python3 -c "import json,sys; print(json.load(sys.stdin)[sys.argv[1]])" "$1"; }
+
+release 9.6.0 k3
+echo v9.6.0 > "$TMP/cut-tag"; touch "$TMP/cut-fetch"
+PATH=$TMP/gitwrap:$PATH update "$I"; st=$?
+expect "killed mid-fetch: stays, its lock left behind" "$st $(at "$I") $(ls "$I"/.git/refs/tags/*.lock 2>/dev/null | wc -l | tr -d ' ')" "137 9.5.0 v9.5.0 1"
+expect "--status: unfinished" "$(status_field unfinished)" True
+update "$I"; st=$?
+expect "the next run clears the lock and moves" "$st $(at "$I") $(ls "$I"/.git/refs/tags/*.lock 2>/dev/null | wc -l | tr -d ' ')" "0 9.6.0 v9.6.0 0"
+expect "--status: finished" "$(status_field unfinished)" False
+
+echo '# mine' >> "$I/install.sh"          # a change of yours, in a file the release doesn't touch
+release 9.7.0 k3 new-in-97
+touch "$TMP/cut-checkout"
+PATH=$TMP/gitwrap:$PATH update "$I"; st=$?
+expect "killed mid-checkout: half moved (the new VERSION, the old HEAD)" "$st $(at "$I")" "137 9.7.0 v9.6.0"
+expect "--status: unfinished" "$(status_field unfinished)" True
+update "$I"; st=$?
+expect "the next run finishes the move" "$st $(at "$I") $(cat "$I/new-in-97")" "0 9.7.0 v9.7.0 9.7.0"
+expect "only your own change is left, and kept" "$(git -C "$I" status --porcelain | sed "s/^ *//" | flat) $(tail -n 1 "$I/install.sh")" "M install.sh # mine"
+expect "--status: finished" "$(status_field unfinished)" False
+git -C "$I" checkout -q -- install.sh
+
+F2=$TMP/fresh-cut
+mkdir -p "$F2" && git -C "$I" archive v9.7.0 | tar -C "$F2" -xf -
+git -C "$F2" init -q && git -C "$F2" remote add origin "$TMP/origin.git"   # a first run cut off after git init
+update "$F2"; st=$?
+expect "a copy whose first run was cut off still becomes a checkout of its release" "$st $(at "$F2") $(git -C "$F2" status --porcelain | wc -l | tr -d ' ')" "0 9.7.0 v9.7.0 0"
 
 echo "== --follow main"
 git -C "$W" commit -q --allow-empty -m "work after 9.5.0" && git -C "$W" push -q origin main

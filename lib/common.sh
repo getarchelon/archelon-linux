@@ -181,7 +181,17 @@ as_root() {
 install_root_file() {
   local src=$ARCHELON_ROOT/$1 dest=$2 mode=${3:-644}
   [[ -f $src ]] || die "missing repo file: $1"
-  as_root install -Dm"$mode" "$src" "$dest"
+  install_root_atomic "$src" "$dest" "$mode"
+}
+
+# install -D, but written next to the target and renamed over it (one root call), so a
+# kill or a power cut leaves the old file or the new one, never half of one: install
+# alone removes the target first and then writes it. The log reads "install -Dm644 SRC DEST".
+#   install_root_atomic SRC DEST [MODE]
+install_root_atomic() {
+  # shellcheck disable=SC2016  # expanded by the root shell
+  as_root sh -c 'n="$3.archelon-new"; { install "$1" "$2" "$n" && { sync "$n" 2>/dev/null || :; } && mv -f "$n" "$3"; } || { rm -f "$n"; exit 1; }' \
+    install -Dm"${3:-644}" "$1" "$2"
 }
 
 # shellcheck source=lib/file-picker.sh
@@ -225,7 +235,7 @@ write_root_file() {
     printf '%s    [dry-run] write %s:%s\n' "$C_DIM" "$dest" "$C_OFF"
     sed 's/^/        /' "$tmp"
   else
-    as_root install -Dm"$mode" "$tmp" "$dest"
+    install_root_atomic "$tmp" "$dest" "$mode"
   fi
   rm -f "$tmp"
 }
@@ -279,7 +289,7 @@ ensure_pacman_keyring() {
 # package database: no pacman, no package tool that uses it directly (PackageKit, pamac),
 # and nothing with the lock file open.
 pacman_unlock_db() {
-  local lock=/var/lib/pacman/db.lck
+  local lock=${PACMAN_DB_LOCK:-/var/lib/pacman/db.lck}
   [[ -e $lock && $DRY_RUN != 1 ]] || return 0
   pgrep -x 'pacman|packagekitd|pamac-daemon|pamac|yay|paru|pacstrap' >/dev/null 2>&1 && return 0
   if has_cmd fuser && sudo -n fuser -s "$lock" 2>/dev/null; then return 0; fi

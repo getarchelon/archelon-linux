@@ -136,7 +136,7 @@ Names from the brief, plus six new ones (marked **new**).
 | RunningApps | apps/advanced | running_apps (RunningAppsTab.qml) | SettingsData.appIdSubstitutions, update/remove/resetAppIdSubstitution |
 | **Language** (new) | system | locale (LocaleTab.qml) | SessionData.locale, timeLocale; options "" (system) + I18n.presentLocales |
 | **WeatherLocation** (new) | system | weather location search and coordinates | SettingsData.setWeatherLocation(displayName, coordinates) → SessionData.weatherLocation / weatherCoordinates |
-| UpdateStatus | system | updater ArchelonUpdateCard + release hero | `archelon-update --status` (JSON: version, commit, latest, behind, pending, system, needed, auto, notesUrl); Update: `archelon-update` in a terminal (ghostty -e); release notes: notesUrl |
+| UpdateStatus | system | updater ArchelonUpdateCard + release hero | `archelon-update --status` (JSON: version, commit, latest, behind, pending, system, needed, auto, notesUrl, unfinished, error); Update: `archelon-update` in a terminal (ghostty -e); release notes: notesUrl |
 | Rollback | system | (new) | `archelon-rollback` (list), `archelon-rollback <n>`, `--undo` (terminal; restart to finish); only on btrfs + snapper installs |
 | Printers | system | printers (PrinterTab.qml) | CupsService (devices, PPDs, createPrinter, pause/resume, jobs, classes) |
 | About | system | about hero, intro, backend version, licence | /etc/os-release, Quickshell version (`quickshell --version`), hardware info |
