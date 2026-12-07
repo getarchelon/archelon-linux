@@ -549,7 +549,10 @@ def cmd_empty_trash():
         os.unlink(os.path.join(trash_dir(), "directorysizes"))
     except OSError:
         pass
-    subprocess.run(["gio", "trash", "--empty"], capture_output=True)   # other disks' trash
+    try:
+        subprocess.run(["gio", "trash", "--empty"], capture_output=True)   # other disks' trash
+    except OSError:
+        pass   # no gio: the home trash is empty all the same
     say({"result": {"errors": errors}})
 
 
@@ -614,7 +617,9 @@ def run_streaming(cmd, cwd=None, on_entry=None, watchdog=None):
         if STOP:
             proc.terminate()
             break
-        tail = (tail + [line])[-20:]
+        # What went wrong: "x name: reason" for an entry, "bsdtar: ..." for the rest.
+        if ": " in line and "Error exit delayed" not in line:
+            tail = (tail + [line])[-20:]
         if line[:2] not in ("x ", "a "):
             continue
         n += 1
@@ -634,8 +639,7 @@ def run_streaming(cmd, cwd=None, on_entry=None, watchdog=None):
 
 
 def last_error(tail, fallback):
-    lines = [l for l in tail if l.strip() and "Error exit delayed" not in l]
-    return (lines or [fallback])[-1]
+    return (tail or [fallback])[-1]
 
 
 def cmd_compress(out, sources):

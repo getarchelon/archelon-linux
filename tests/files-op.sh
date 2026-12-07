@@ -8,6 +8,13 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 export HOME=$TMP/home XDG_DATA_HOME=$TMP/home/.local/share XDG_CACHE_HOME=$TMP/home/.cache
 mkdir -p "$HOME"
+# gio reaches the session's gvfs over D-Bus, which knows the real home: its "trash
+# --empty" would empty your own Trash, whatever HOME says. A stand-in writes calls down.
+mkdir -p "$TMP/gio-bin"
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" >>"%s/gio.log"\n' "$TMP" >"$TMP/gio-bin/gio"
+chmod +x "$TMP/gio-bin/gio"
+export PATH=$TMP/gio-bin:$PATH
+unset DBUS_SESSION_BUS_ADDRESS
 op=$root/system/usr/local/lib/archelon/files-op
 fails=0; count=0
 expect() {
@@ -101,6 +108,7 @@ expect "puts back" "$(cat "$S/a.txt") $(cat "$S/folder/b.txt")" "one two"
 expect "beside one that's back already" "$(cat "$S/a (2).txt")" "again"
 "$op" trash "$S/a.txt" >/dev/null; "$op" empty-trash >/dev/null
 expect "empty" "$(ls -A "$T/files" "$T/info" | grep -vc ':$' | tr -d ' ')" "1"
+expect "  other disks' trash through gio (the stand-in here, never your own)" "$(grep -c 'trash --empty' "$TMP/gio.log")" "1"
 
 echo "== trash: what can't go, names that escape"
 reset
@@ -205,6 +213,7 @@ PY
   leftovers() { find "$A" -maxdepth 1 -name '.extracting-*' | wc -l | tr -d ' '; }
   out=$("$op" extract "$A/climb.tar" "$A/climb.zip")
   expect "climbing out, absolute, hard links out: refused" "$(result errors <<<"$out" | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))') $(result created <<<"$out")" "2 []"
+  expect "  and says why (bsdtar's reason, not its last line)" "$(result errors <<<"$out" | python3 -c 'import json,sys; print(all(": " in e["error"] for e in json.load(sys.stdin)))')" "True"
   expect "  nothing written outside, nothing left behind" "$(ls "$TMP" | grep -c climbed)$([[ -e /tmp/files-op-abs.txt ]] && echo ' abs') $(cat "$V/v.txt") $(leftovers)" "0 secret 0"
   out=$("$op" extract "$A/through.tar")
   expect "never through a link" "$(cat "$V/v.txt") $(result created <<<"$out") $(leftovers)" "secret [] 0"
