@@ -5,6 +5,56 @@ function luminance(red, green, blue) {
     return 0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue);
 }
 
+// Desktop widgets' column: down the right of the screen, below the bar, cards a gap apart;
+// when a column is full, the next one to its left.
+var COLUMN = {
+    margin: 32,
+    top: 64,
+    gap: 16
+};
+
+// The first free spot for a w x h widget, in pixels, given the widgets already placed
+// (rects: {x, y, w, h}). Only the top and the spot just below each widget can be the
+// highest free y, so those are the only ones tried, and the gaps come out exact.
+function columnSpot(screenWidth, screenHeight, w, h, rects) {
+    const margin = COLUMN.margin, top = COLUMN.top, gap = COLUMN.gap;
+    const slack = 0.5;   // fractions read back from settings are a hair off whole pixels
+    const clear = (x, y) => rects.every(r => x + w + gap <= r.x + slack || r.x + r.w + gap <= x + slack || y + h + gap <= r.y + slack || r.y + r.h + gap <= y + slack);
+    const ys = [top].concat(rects.map(r => r.y + r.h + gap)).filter(y => y >= top).sort((a, b) => a - b);
+    for (let x = screenWidth - margin - w; x >= margin; x -= w + gap) {
+        for (const y of ys) {
+            if (y + h > screenHeight - margin)
+                break;
+            if (clear(x, y))
+                return {
+                    x,
+                    y
+                };
+        }
+    }
+    return {
+        x: screenWidth - margin - w,
+        y: top
+    };
+}
+
+// columnSpot, after first placing the unplaced widgets that come before this one in the
+// list (pending: their sizes, in list order). Widgets load in no fixed order, so this
+// keeps a fresh set in list order down the column whichever loads first.
+function columnSpotInOrder(screenWidth, screenHeight, w, h, rects, pending) {
+    const taken = rects.slice();
+    for (const p of pending) {
+        const spot = columnSpot(screenWidth, screenHeight, p.w, p.h, taken);
+        taken.push({
+            x: spot.x,
+            y: spot.y,
+            w: p.w,
+            h: p.h
+        });
+    }
+    return columnSpot(screenWidth, screenHeight, w, h, taken);
+}
+
 function intersects(a, b) {
     return a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
 }

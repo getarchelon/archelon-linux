@@ -25,13 +25,16 @@ SESSION = STATE / "dms/session.json"
 LISTS = ("desktopWidgetInstances", "lockScreenWidgetInstances", "greeterWidgetInstances")
 OURS = ("AgentUsage", "Clock", "Weather", "Media", "Calendar", "Battery", "System", "Note", "Timer")
 
-# Archelon's set: a column down the right edge. x and y are fractions of the screen
-# (measured from the right edge, since anchorX is "end"), width and height pixels.
+# Archelon's set, top to bottom, with sizes in pixels. They get sizes but no places: this
+# runs before there's a screen to measure, and synced places are fractions of the screen,
+# so any y written here would only fit one screen height. The shell places each one the
+# first time it shows (DesktopWidgetGeometry.freeSpot): a column down the right, 32px in,
+# 64px from the top, 16px apart, then a second column to the left if the screen is short.
 DEFAULTS = [
-    ("Clock", "Clock", {"showSeconds": True}, 0.022, 0.065, 340, 150),
-    ("Weather", "Weather", {}, 0.022, 0.215, 340, 124),
-    ("Calendar", "Calendar", {}, 0.022, 0.355, 340, 262),
-    ("AgentUsage", "Agent Usage", {}, 0.022, 0.62, 340, 228),
+    ("Clock", "Clock", {"showSeconds": True}, 340, 150),
+    ("Weather", "Weather", {}, 340, 140),   # its minimum height: any less and it draws taller than saved
+    ("Calendar", "Calendar", {}, 340, 262),
+    ("AgentUsage", "Agent Usage", {}, 340, 228),
 ]
 
 
@@ -61,7 +64,7 @@ def defaults():
     session = load(SESSION)
     positions = session.setdefault("desktopWidgetInstancePositions", {})
     instances = []
-    for kind, name, config, x, y, w, h in DEFAULTS:
+    for kind, name, config, w, h in DEFAULTS:
         wid = new_id()
         time.sleep(0.002)   # distinct ids
         instances.append({
@@ -69,7 +72,7 @@ def defaults():
             "config": {"transparency": 0.65, "displayPreferences": ["all"],
                        "syncPositionAcrossScreens": True, **config},
         })
-        positions[wid] = {"_synced": {"x": x, "y": y, "width": w, "height": h, "anchorX": "end"}}
+        positions[wid] = {"_synced": {"width": w, "height": h, "anchorX": "end"}}
     settings["desktopWidgetInstances"] = instances
     save(SESSION, session)   # positions first: the shell reads them only when it starts
     save(SETTINGS, settings)
