@@ -310,17 +310,29 @@ class Transfer:
                 if choice == "skip":
                     self.skip(src)
                     return
+                src_dir = os.path.isdir(src) and not os.path.islink(src)
+                dest_dir = os.path.isdir(dest) and not os.path.islink(dest)
                 if choice == "rename":
                     dest = unique(dest)
-                elif choice == "merge" and os.path.isdir(src) and not os.path.islink(src) \
-                        and os.path.isdir(dest) and not os.path.islink(dest):
+                elif choice == "merge" and src_dir and dest_dir:
                     merge = True
-                else:   # replace
+                elif choice == "merge" and (src_dir or dest_dir):
+                    # Merge joins folders (and replaces files in them); a file and a folder
+                    # don't merge, and the folder is never deleted for it.
+                    self.skip(src)
+                    return
+                else:   # replace (or merge, file over file)
                     remove(dest)
         try:
             if self.move and not merge:
                 try:
-                    os.rename(src, dest)
+                    try:
+                        rename_noreplace(src, dest)
+                    except OSError as e:
+                        if e.errno not in (errno.EEXIST, errno.ENOTEMPTY):
+                            raise
+                        # Something appeared there since the check: a clash like any other.
+                        return self.place(src, dest, top)
                     if top:
                         self.moved.append([src, dest])
                     self.files += 1
@@ -649,6 +661,7 @@ def run_streaming(cmd, cwd=None, on_entry=None, watchdog=None):
             break
         if is_tar_error(line):
             tail = (tail + [line])[-20:]
+            continue   # an entry it refused isn't one more file
         if line[:2] not in ("x ", "a "):
             continue
         n += 1
@@ -846,6 +859,9 @@ def extract_one(a, tmp, parent, stem):
     max_bytes, max_entries, max_depth = limits
     sv = os.statvfs(tmp)
     free_at_start = sv.f_bavail * sv.f_frsize
+    # What's always left free: 256 MB, or a quarter of what was free when that's less, so
+    # a disk already under 256 MB can still take an archive that fits.
+    reserve = min(DISK_RESERVE, free_at_start // 4)
 
     def on_entry(name, n):
         if n > max_entries:
@@ -864,7 +880,7 @@ def extract_one(a, tmp, parent, stem):
         except OSError:
             return None
         free = sv.f_bavail * sv.f_frsize
-        if free < DISK_RESERVE and free < free_at_start:
+        if free < reserve:
             return "It would fill the disk"
         now = time.monotonic()
         if now >= next_measure[0]:
@@ -877,7 +893,7 @@ def extract_one(a, tmp, parent, stem):
     code, tail, why = run_streaming(EXTRACT + ["-f", a, "-C", tmp], cwd=tmp, on_entry=on_entry, watchdog=watchdog)
     if STOP:
         return None
-    if why:
+    if why and code != 0:   # a reason found just as bsdtar finished well didn't stop it
         raise TooBig(why)
     if code != 0:
         raise OSError(errno.EIO, last_error(tail, "couldn't extract"))
@@ -1026,9 +1042,11 @@ def all_apps():
 
 
 def valid_app_id(app_id):
-    """A desktop file id ("org.gnome.Evince.desktop", "kde-okular.desktop"), nothing else:
-    no path, no option, nothing that could become another line in mimeapps.list."""
-    return bool(re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.+-]*\.desktop", app_id or ""))
+    """A desktop file id ("org.gnome.Evince.desktop", "wine-Programs-Foo Bar.desktop"),
+    nothing else: no path, no option, nothing that could become another line or key in
+    mimeapps.list. (Callers also require it to be installed.)"""
+    return bool(app_id) and app_id.endswith(".desktop") and not app_id.startswith("-") \
+        and not re.search(r"[/=;\x00-\x1f\x7f]", app_id)
 
 
 def mime_of(path):
@@ -1268,11 +1286,13 @@ def make_thumb(path, size):
     except OSError:
         pass
     px = 256 if size > 128 else 128
-    os.makedirs(os.path.dirname(out), mode=0o700, exist_ok=True)
-    work = tempfile.mkdtemp(prefix=".files-op-", dir=os.path.dirname(out))
-    tmp = os.path.join(work, "t.png")
     low = path.lower()
+    work = None
     try:
+        # A cache it can't write (read-only, full) skips this thumbnail, not the batch.
+        os.makedirs(os.path.dirname(out), mode=0o700, exist_ok=True)
+        work = tempfile.mkdtemp(prefix=".files-op-", dir=os.path.dirname(out))
+        tmp = os.path.join(work, "t.png")
         if low.endswith(".pdf") and shutil.which("pdftoppm"):
             code = run_helper(["pdftoppm", "-png", "-singlefile", "-f", "1", "-l", "1", "-scale-to", str(px),
                                path, tmp[:-4]])
@@ -1294,7 +1314,8 @@ def make_thumb(path, size):
     except OSError:
         return None
     finally:
-        shutil.rmtree(work, ignore_errors=True)
+        if work:
+            shutil.rmtree(work, ignore_errors=True)
 
 
 def cmd_thumb(size, paths):

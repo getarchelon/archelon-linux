@@ -59,8 +59,11 @@ running && open_in_running && exit 0
 lockdir=${XDG_RUNTIME_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}}
 mkdir -p "$lockdir" 2>/dev/null
 lock=$lockdir/archelon-files.lock
-exec 9>>"$lock"
-flock -w 5 9 2>/dev/null
+# A folder it can't write (a read-only home) means no lock, not no Files. "command"
+# keeps a failed redirection from ending the script.
+if { command exec 9>>"$lock"; } 2>/dev/null; then
+  flock -w 5 9 2>/dev/null
+fi
 if running; then
   open_in_running
   exit

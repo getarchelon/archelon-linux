@@ -48,17 +48,21 @@ Singleton {
         command: [root.opPath, "watch"]
         stdinEnabled: true
         running: root.opAvailable && root._watchCount > 0
-        // Paths go both ways as JSON strings, one per line: a name may hold a newline.
+        // Paths go both ways as JSON strings, one per line: a name may hold a newline. A
+        // folder it can't watch (inotify's limit, 1024 at once) comes back as
+        // {"error", "path"}: that folder is re-read on focus instead.
         stdout: SplitParser {
             onRead: line => {
-                let path;
+                let msg;
                 try {
-                    path = JSON.parse(line);
+                    msg = JSON.parse(line);
                 } catch (e) {
                     return;
                 }
-                if (typeof path === "string")
-                    root._folderChanged(path);
+                if (typeof msg === "string")
+                    root._folderChanged(msg);
+                else if (msg && typeof msg.path === "string" && msg.error)
+                    root._folderUnwatched(msg.path, String(msg.error));
             }
         }
         onRunningChanged: {
@@ -88,6 +92,17 @@ Singleton {
         }
         if (watcher.running)
             watcher.write("del " + JSON.stringify(path) + "\n");
+    }
+
+    function _folderUnwatched(path, error) {
+        console.warn("files: can't watch " + JSON.stringify(path) + " (" + error + "), it's re-read on focus");
+        for (const id in _watches) {
+            if (_watches[id].path === path)
+                root.watchEvent({
+                    "watchId": id,
+                    "kind": "unwatched"
+                });
+        }
     }
 
     function _folderChanged(path) {

@@ -68,6 +68,28 @@ out=$(printf 'rm -rf /\n' | "$op" copy "$D" "$S/a.txt")
 expect "an answer it can't read skips (never replaces)" "$(cat "$D/a.txt")" "keep"
 out=$(printf '\n' | "$op" copy "$D" "$S/a.txt")
 expect "an empty answer skips" "$(cat "$D/a.txt")" "keep"
+reset; mkdir -p "$D/folder/b.txt"; echo precious >"$D/folder/b.txt/keep"
+out=$(echo "merge all" | "$op" copy "$D" "$S/folder")
+expect "merge all: a file never replaces a folder (it's skipped)" "$(cat "$D/folder/b.txt/keep") $(cat "$D/folder/inner/c.txt")" "precious three"
+# A move whose new name is taken between the check and the rename (a sync client, say):
+# files-op as a module, with unique() planting a file at the name it picks, once.
+reset; echo old >"$D/a.txt"
+python3 -I - "$op" "$S/a.txt" "$D/a.txt" <<'PY' >"$TMP/race.out" 2>&1
+import importlib.machinery, importlib.util, sys
+loader = importlib.machinery.SourceFileLoader("files_op", sys.argv[1])
+spec = importlib.util.spec_from_loader("files_op", loader); fo = importlib.util.module_from_spec(spec); loader.exec_module(fo)
+real_unique, planted = fo.unique, []
+def racing_unique(path, label=None):
+    p = real_unique(path, label)
+    if not planted:
+        planted.append(p); open(p, "w").write("appeared\n")
+    return p
+fo.unique = racing_unique
+t = fo.Transfer(move=True); t.answer_all = "rename"
+t.place(sys.argv[2], sys.argv[3])
+print(open(planted[0]).read().strip(), t.moved[0][1] != planted[0])
+PY
+expect "a move never replaces a file that appears at its new name" "$(tail -n1 "$TMP/race.out") $(cat "$D/a.txt")" "appeared True old"
 
 echo "== move"
 reset
@@ -169,6 +191,10 @@ out=$("$op" set-default ../../evil.desktop "$S/a.txt" 2>&1)
 expect "  no paths" "$(result errors <<<"$out" | grep -c ENOENT)" "1"
 out=$("$op" open-with --help.desktop "$S/a.txt" 2>&1)
 expect "open-with too" "$(result errors <<<"$out" | grep -c ENOENT)" "1"
+mkdir -p "$XDG_DATA_HOME/applications"
+printf '[Desktop Entry]\nType=Application\nName=Foo Bär\nExec=foo %%f\n' >"$XDG_DATA_HOME/applications/wine-Programs-Foo Bär.desktop"
+out=$("$op" open-with "wine-Programs-Foo Bär.desktop" "$S/a.txt" 2>&1); sleep 0.3
+expect "  but an installed app whose id has a space or an accent opens (Wine names them so)" "$(result errors <<<"$out") $(grep -c 'launch -- .*Foo Bär.desktop' "$TMP/gio.log")" "[] 1"
 
 echo "== archives"
 if command -v bsdtar >/dev/null; then
@@ -261,6 +287,32 @@ PY
   expect "the folder of several entries has your umask's mode (not mkdtemp's 0700)" "$(stat -c %a "$A/many" 2>/dev/null || stat -f %Lp "$A/many")" "755"
   out=$(FILES_OP_EXTRACT_MAX_BYTES=lots FILES_OP_THUMB_TIMEOUT=20s FILES_OP_SEARCH_DEPTH=-1 "$op" extract "$A/climb.zip")
   expect "settings that aren't numbers fall back to the defaults (no traceback)" "$(result errors <<<"$out" | grep -c 'Path contains')" "1"
+  out=$(FILES_OP_EXTRACT_MAX_ENTRIES=2 "$op" extract "$A/climb.tar")
+  expect "entries bsdtar refused don't count as files (the reason is the refusal, not 'too many')" "$(result errors <<<"$out" | grep -c 'Path contains') $(result errors <<<"$out" | grep -c 'too many')" "1 0"
+  # A nearly full disk, and a reason found just as bsdtar finished: files-op as a module,
+  # with statvfs saying 200 MB free, then with run_streaming reporting a late reason.
+  cp "$A/many.zip" "$A/tight.zip"; cp "$A/many.zip" "$A/late.zip"
+  python3 -I - "$op" "$A" <<'PY' >"$TMP/extract.out" 2>&1
+import importlib.machinery, importlib.util, os, sys
+loader = importlib.machinery.SourceFileLoader("files_op", sys.argv[1])
+spec = importlib.util.spec_from_loader("files_op", loader); fo = importlib.util.module_from_spec(spec); loader.exec_module(fo)
+A = sys.argv[2]
+real_statvfs = os.statvfs
+calls = []
+class Tight:   # 200 MB free at first, 1 MB less each time it's asked, as the archive lands
+    f_frsize = 4096
+    def __init__(self, p):
+        calls.append(p)
+        self.f_bavail = ((200 << 20) - (len(calls) - 1) * (1 << 20)) // 4096
+fo.os.statvfs = Tight
+fo.cmd_extract([f"{A}/tight.zip"])
+fo.os.statvfs = real_statvfs
+real_run = fo.run_streaming
+fo.run_streaming = lambda *a, **k: real_run(*a, **k)[:2] + ("It unpacks to more than 1 MB",)
+fo.cmd_extract([f"{A}/late.zip"])
+PY
+  expect "200 MB free still takes an archive that fits (not 'would fill the disk')" "$(grep result "$TMP/extract.out" | head -1 | result created)" "[\"$A/tight\"]"
+  expect "a reason found as bsdtar finished well doesn't throw the result away" "$(grep result "$TMP/extract.out" | tail -1 | result created) $(count "$A/late")" "[\"$A/late\"] 60"
   mkdir -p "$A/ro"; cp "$A/many.zip" "$A/ro/"; chmod 555 "$A/ro"
   out=$("$op" extract "$A/ro/many.zip" 2>&1)
   expect "a folder it can't write: an error, not a crash" "$(result errors <<<"$out" | grep -c EACCES)" "1"
@@ -322,6 +374,11 @@ expect "output that isn't a PNG isn't kept" "$(result results <<<"$out") $(thumb
 stub 'for a; do p=$a; done; printf "\\211PNG\\r\\n\\032\\nrest" >"$p.png"'
 out=$(PATH=$TMP/bin:$PATH "$op" thumb 128 "$S/doc.pdf")
 expect "a good one is" "$(result results <<<"$out" | grep -c thumbnail) $(thumbs | wc -w | tr -d ' ')" "1 1"
+cache=$(dirname "$(thumbs | awk '{print $1}')"); rm -f "$cache"/*; chmod 555 "$cache"
+printf '%%PDF-1.4 two\n' >"$S/two.pdf"
+out=$(PATH=$TMP/bin:$PATH "$op" thumb 128 "$S/doc.pdf" "$S/two.pdf" 2>&1)
+expect "a thumbnail cache it can't write: no thumbnails, but still an answer (no traceback)" "$(result results <<<"$out") $(grep -c Traceback <<<"$out")" "[] 0"
+chmod 755 "$cache"
 rm -rf "$TMP/bin"
 
 echo "== watch"
@@ -375,6 +432,10 @@ if command -v flock >/dev/null && command -v setsid >/dev/null; then
   rm -f "$QS_RUNNING"
   (unset XDG_RUNTIME_DIR; PATH=$TMP/qs/bin:$PATH ARCHELON_SHELL_DIR=$TMP/qs/ui "$af" >/dev/null 2>&1)
   expect "without XDG_RUNTIME_DIR the lock is in your cache, not /tmp" "$([[ -e $XDG_CACHE_HOME/archelon-files.lock ]] && echo cache)" "cache"
+  rm -f "$QS_RUNNING"; mkdir -p "$TMP/ro-cache"; chmod 555 "$TMP/ro-cache"
+  (unset XDG_RUNTIME_DIR; XDG_CACHE_HOME=$TMP/ro-cache/sub PATH=$TMP/qs/bin:$PATH ARCHELON_SHELL_DIR=$TMP/qs/ui "$af" >/dev/null 2>&1); rc=$?
+  expect "  a lock folder it can't make: Files still starts (just without the lock)" "$rc $([[ -e $QS_RUNNING ]] && echo started)" "0 started"
+  chmod 755 "$TMP/ro-cache"
   expect "Files doesn't inherit the lock (or every later launch waits 5 s)" "$([[ -e $QS_RUNNING.lock-held ]] && echo held || echo free)" "free"
 fi
 

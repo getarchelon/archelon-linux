@@ -30,6 +30,8 @@ QtObject {
     property string watchId: ""
     property bool watching: false
     property bool pollOnFocus: false
+    // files-op couldn't watch it (inotify's limit): re-read on focus, thumbnails as usual.
+    property bool unwatched: false
     property string cursor: ""
 
     readonly property bool available: backend?.connected === true
@@ -184,7 +186,7 @@ QtObject {
     }
 
     function refresh() {
-        if (!pollOnFocus)
+        if (!pollOnFocus && !unwatched)
             return;
         repage();
     }
@@ -368,6 +370,11 @@ QtObject {
             gone();
             return;
         }
+        if (data.kind === "unwatched") {   // no live updates for it: re-read now and on focus
+            unwatched = true;
+            repage();
+            return;
+        }
         if (data.seq <= _seq)
             return;
         if (data.seq !== _seq + 1) {
@@ -496,6 +503,7 @@ QtObject {
         watchId = "";
         watching = false;
         pollOnFocus = false;
+        unwatched = false;
         cursor = "";
         _seq = 0;
     }
