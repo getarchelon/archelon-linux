@@ -29,6 +29,8 @@ exec "\$@"
 EOF
 chmod +x "$TMP/bin/fake-sudo"
 export ARCHELON_SUDO=$TMP/bin/fake-sudo ARCHELON_OS_RELEASE=$TMP/os-release ARCHELON_SELF=$TMP/usr-local-bin/archelon-update
+# No snapshots of the machine running the tests (its snapper would take them).
+export ARCHELON_SNAPPER_CONFIG=$TMP/no-snapper-config
 # Archelon Shell is built into the temp folder (on an Archelon machine, archelon-update
 # rebuilds it), from fonts already "cached" so nothing is downloaded.
 export ARCHELON_SHELL_DEST=$TMP/shell-dest
@@ -1272,7 +1274,7 @@ for f in "$ARCHELON_ROOT"/migrations/*.sh; do
   n=${f##*/}; n=${n%.sh}
   T2=$TMP/twice/$n
   mkdir -p "$T2/home/.config" "$T2/run"
-  cp -r "$ARCHELON_ROOT"/config/. "$T2/home/.config/"
+  cp -R "$ARCHELON_ROOT"/config/. "$T2/home/.config/"
   (
     export HOME=$T2/home XDG_CONFIG_HOME=$T2/home/.config XDG_STATE_HOME=$T2/home/.local/state \
       XDG_DATA_HOME=$T2/home/.local/share XDG_CACHE_HOME=$T2/home/.cache XDG_RUNTIME_DIR=$T2/run \

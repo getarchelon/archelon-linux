@@ -17,6 +17,7 @@ mkdir -p "$HOME" "$XDG_RUNTIME_DIR" "$TMP/bin" "$TMP/no-migrations"
 printf '[user]\n\tname = Test\n\temail = test@example.com\n[init]\n\tdefaultBranch = main\n[advice]\n\tdetachedHead = false\n' > "$GIT_CONFIG_GLOBAL"
 printf '#!/bin/sh\ncase " $* " in *" /usr/"*|*" /etc/"*) exit 0 ;; esac\nexec "$@"\n' > "$TMP/bin/fake-sudo"
 chmod +x "$TMP/bin/fake-sudo"
+export ARCHELON_SNAPPER_CONFIG=$TMP/no-snapper-config   # never snapshot the machine running this
 export ARCHELON_SUDO=$TMP/bin/fake-sudo ARCHELON_OS_RELEASE=$TMP/os-release ARCHELON_SELF=$TMP/self \
   MIGRATIONS_DIR=$TMP/no-migrations MIGRATION_STATE=$TMP/m/user MIGRATION_SYSTEM_STATE=$TMP/m/system \
   MIGRATION_LEGACY_STATE=$TMP/m/old MIGRATION_LEGACY_SYSTEM_STATE=$TMP/m/oldsys

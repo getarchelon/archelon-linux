@@ -74,7 +74,7 @@ update_running() {
   local pid
   pid=$(cat "$LOCK" 2>/dev/null) || return 1
   [[ $pid =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null \
-    && ps -p "$pid" -o args= 2>/dev/null | grep -q archelon-update
+    && grep -q archelon-update <<<"$(ps -p "$pid" -o args= 2>/dev/null)"
 }
 update_unfinished() { [[ -f $UPDATE_STATE || -f $CHECKOUT_MARK ]] && ! update_running; }
 
@@ -596,7 +596,8 @@ upgrade_system() {
 
 # ---- 3. migrations -------------------------------------------------------------------
 take_snapshot() {
-  [[ -f /etc/snapper/configs/root ]] && has_cmd snapper || return 0
+  # ARCHELON_SNAPPER_CONFIG: the tests point it elsewhere, so they never snapshot the machine.
+  [[ -f ${ARCHELON_SNAPPER_CONFIG:-/etc/snapper/configs/root} ]] && has_cmd snapper || return 0
   root_ready
   if as_root snapper -c root create -t single -c number -d "$1"; then
     info "snapshot taken ($1); archelon-rollback lists them"
@@ -735,7 +736,7 @@ refresh_shell() {
   # Quickshell's own list, not the command line: one it relaunched after a crash is a bare
   # /usr/bin/quickshell. The shell doesn't reload itself (shell.qml), so this restart is
   # what puts the new one on screen.
-  if quickshell list -p "$dest" 2>/dev/null | grep -q '^Instance' \
+  if grep -q '^Instance' <<<"$(quickshell list -p "$dest" 2>/dev/null)" \
      || pgrep -u "$(id -u)" -f "(quickshell|qs) .*-p $dest|dms run" >/dev/null 2>&1; then
     archelon-shell restart >/dev/null 2>&1 || warn "couldn't restart the shell; log out and back in"
     ok "rebuilt and restarted"
