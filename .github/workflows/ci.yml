@@ -66,6 +66,7 @@ jobs:
           sudo ln -sf "$(command -v lua5.4)" /usr/local/bin/lua
           tests/plugins.sh
           tests/file-picker.sh
+          tests/archelon-widgets.sh
 
   secrets:
     runs-on: ubuntu-latest
