@@ -4,7 +4,7 @@
 import { readFileSync } from "node:fs";
 
 const src = readFileSync("shell/src/Modules/Beacon/beacon.js", "utf8").replace(/^\.pragma library\n/, "");
-const Sp = new Function(src + "\nreturn { score, best, calc, convert, currency, colour, dates, answer, actions, rank, formatNumber, categoryOf, groupApps, scopeTyped, scopeSuggest, appCategories, pluginRows, pluginActions, pluginPageName };")();
+const Sp = new Function(src + "\nreturn { score, best, calc, convert, currency, colour, dates, answer, actions, rank, formatNumber, categoryOf, groupApps, scopeTyped, scopeSuggest, appCategories, pluginRows, pluginActions, pluginPageName, devRows, devEntry, SCOPES };")();
 
 let fails = 0, count = 0;
 function expect(label, got, want) {
@@ -196,6 +196,50 @@ expect("...no agents installed: it says so", Sp.pluginRows(idx, "build:x", "", [
 expect("build page's name", Sp.pluginPageName(idx, "build:copy my ip"), "Build with");
 expect("page names for the chips", ["create", "browse", "p:weather"].map(p => Sp.pluginPageName(idx, p)), ["Create", "Browse", "Weather"]);
 expect("no index yet: still a page", titles(Sp.pluginRows(null, "", "")), ["Make and find", "Create a plugin", "Browse plugins", "Installed · 0"]);
+
+console.log("== the Developer menu");
+// What archelon-dev list --json says (tests/dev.sh checks that side).
+const dev = [
+  { id: "vscode", name: "Visual Studio Code", group: "Editors", summary: "Microsoft's editor", icon: "code", recommended: true, state: "missing", why: "" },
+  { id: "zed", name: "Zed", group: "Editors", summary: "A fast editor", icon: "edit_note", recommended: true, state: "installed", why: "" },
+  { id: "go", name: "Go", group: "Runtimes", summary: "The Go toolchain", icon: "speed", recommended: true, state: "missing", why: "" },
+  { id: "commandslate", name: "CommandSlate", group: "Dev apps", summary: "Agent threads", icon: "dashboard", recommended: true,
+    state: "unavailable", why: "Not available yet: archelon-commandslate isn't installed (run Update Archelon)" },
+  { id: "gh", name: "GitHub CLI", group: "Dev apps", summary: "gh", icon: "commit", recommended: true, state: "installed", why: "" }
+];
+expect("'dev ' enters the Developer page", Sp.scopeTyped("dev "), { scope: "dev", rest: "" });
+expect("'developer docker' searches it", Sp.scopeTyped("developer docker"), { scope: "dev", rest: "docker" });
+expect("'devel' offers it", Sp.scopeSuggest("devel"), "dev");
+expect("it's called Developer", Sp.SCOPES.dev.name, "Developer");
+const devPage = Sp.devRows(dev, "");
+expect("the page: install all recommended, then each group in order",
+       titles(devPage), ["Recommended", "Install all recommended", "Editors · 2", "Visual Studio Code", "Zed",
+                         "Runtimes · 1", "Go", "Dev apps · 2", "CommandSlate", "GitHub CLI"]);
+const allRec = devPage.find(r => r.title === "Install all recommended");
+expect("...install all names only what's missing (not installed, not unavailable)", allRec.subtitle, "Visual Studio Code, Go");
+expect("...and runs archelon-dev install --recommended in a terminal", allRec.run.slice(-3), ["archelon-dev", "install", "--recommended"]);
+expect("...in a terminal that stays open", allRec.run.slice(0, 3), ["archelon-terminal", "--title=Install recommended", "--hold"]);
+const row = t => devPage.find(r => r.title === t);
+expect("a missing app: Install, Enter installs it", [row("Go").tag, row("Go").hint, row("Go").kind, row("Go").run.slice(-3)],
+       ["install", "↵ install", "action", ["archelon-dev", "install", "go"]]);
+expect("an installed app: Installed, reinstalls only on a second Enter",
+       [row("Zed").tag, row("Zed").confirm, row("Zed").run.slice(-4)], ["installed", true, ["archelon-dev", "install", "--reinstall", "zed"]]);
+expect("...each confirm has its own id", new Set(devPage.filter(r => r.id).map(r => r.id)).size, devPage.filter(r => r.id).length);
+expect("GitHub CLI is in the menu though Archelon preinstalls it", [row("GitHub CLI").tag, row("GitHub CLI").kind], ["installed", "action"]);
+expect("CommandSlate without its script: shown, says why, does nothing",
+       [row("CommandSlate").kind, row("CommandSlate").subtitle], ["none", dev[3].why]);
+expect("everything installed: nothing left to install all of",
+       Sp.devRows(dev.map(a => Object.assign({}, a, { state: a.state === "missing" ? "installed" : a.state })), "")
+         .find(r => r.title === "Install all recommended").kind, "none");
+expect("searching the page: no 'install all', only matches", titles(Sp.devRows(dev, "zed")), ["Editors · 1", "Zed"]);
+expect("...by what it is too", titles(Sp.devRows(dev, "toolchain")), ["Runtimes · 1", "Go"]);
+expect("...nothing matches: says so", titles(Sp.devRows(dev, "qqqq")).slice(-1), ["Nothing matches"]);
+expect("before archelon-dev answers", titles(Sp.devRows(null, "")), ["Install", "Looking at what's installed…"]);
+expect("no archelon-dev: says so", titles(Sp.devRows([], "")), ["Install", "The Developer menu isn't installed"]);
+const devTop = [Sp.devEntry()];
+expect("'developer' finds the menu in the ordinary search", Sp.rank("developer", { Archelon: devTop }).top.title, "Developer");
+expect("...so does an app it installs (docker)", Sp.rank("docker", { Archelon: devTop }).top.title, "Developer");
+expect("...and it opens the page", [Sp.devEntry().kind, Sp.devEntry().scope], ["scope", "dev"]);
 
 console.log();
 if (fails) { console.log(`${fails} of ${count} failed`); process.exit(1); }

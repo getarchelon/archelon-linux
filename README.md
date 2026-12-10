@@ -89,6 +89,30 @@ NetworkManager, power profiles, zram swap. Steam, gamemode and MangoHud with `--
 Archelon Shell already covers Wi-Fi, Bluetooth, audio and notifications, so there are no
 extra applets.
 
+## Developer menu
+
+Type `dev ` in Beacon (or search "Developer") for **Developer › Install**: each app with
+Install or Installed, Enter to install it, and **Install all recommended**. Installs run in
+a terminal so you see them, and ask for your password once.
+
+| | |
+| --- | --- |
+| Editors | Visual Studio Code (themed to match), Zed, JetBrains Toolbox |
+| Runtimes | Node.js LTS through mise (npm, corepack), Python + uv, Go, Rust (rustup, stable), .NET SDK 11 |
+| Containers | Docker with Compose and Buildx (asks for your password; `archelon-docker-sudoless` to stop that) |
+| Dev apps | CommandSlate, Bruno, DBeaver, GitLab CLI (glab), GitHub CLI (gh) |
+
+```sh
+archelon-dev list                   # each app and whether it's installed (--json for scripts)
+archelon-dev install zed go         # these
+archelon-dev install --recommended  # all of them
+archelon-dev remove docker
+```
+
+The list is [packages/dev-menu.toml](packages/dev-menu.toml). VS Code, JetBrains Toolbox,
+.NET SDK 11 (Arch's own is still 10) and Bruno are built from the AUR with makepkg (no AUR
+helper), downloading only from their vendors' hosts. `install.sh --with=dev` installs the menu's Arch packages up front.
+
 ## Plugins
 
 Beacon (Super + Space) finds what plugins add, and **Plugins ›** lists them: each one's
