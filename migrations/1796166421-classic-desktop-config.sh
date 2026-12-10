@@ -12,6 +12,8 @@ rules=$conf/user/rules.lua
 classic=$conf/user/classic.lua
 [[ -f $binds && ! -L $binds && -f $rules && ! -L $rules ]] || exit 0
 [[ -L $classic ]] && exit 0
+# Already done (a second run): leave classic.lua and the binds as they are, no new backup.
+[[ -f $classic ]] && grep -q 'user\.classic' "$binds" && exit 0
 
 hypr_ok() {
   [[ -x $conf/check.sh ]] && has_cmd Hyprland || return 2
