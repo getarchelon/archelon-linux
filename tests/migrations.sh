@@ -1268,6 +1268,15 @@ for c in systemctl hyprctl Hyprland notify-send archelon-shell quickshell pkill 
   printf '#!/bin/sh\nexit 0\n' > "$STUBS/$c"; chmod +x "$STUBS/$c"
 done
 printf '#!/bin/sh\necho "$*" >> "$TWICE_ROOT_LOG"\nexit 0\n' > "$STUBS/log-sudo"; chmod +x "$STUBS/log-sudo"
+# Every call is a new second, so a migration that makes a dated backup on its second run
+# always shows here, not only when the two runs happen to straddle a second.
+cat > "$STUBS/date" <<EOF
+#!/bin/sh
+n=\$((\$(cat "\$TWICE_ROOT_LOG.tick" 2>/dev/null || echo 0) + 1)); echo "\$n" > "\$TWICE_ROOT_LOG.tick"
+case "\$*" in *%S*) exec $(command -v date) -d "@\$((1800000000 + n))" "\$@" ;; esac
+exec $(command -v date) "\$@"
+EOF
+chmod +x "$STUBS/date"
 snapshot() { (cd "$1" && find . -path ./.cache -prune -o \( -type f -o -type l \) -print0 | LC_ALL=C sort -z \
   | xargs -0r sh -c 'for f; do if [ -L "$f" ]; then printf "%s -> %s\n" "$f" "$(readlink "$f")"; else printf "%s %s\n" "$f" "$(sha256sum < "$f")"; fi; done' sh); }
 for f in "$ARCHELON_ROOT"/migrations/*.sh; do
