@@ -71,7 +71,7 @@ status() {
   if sb_on && prepared; then
     say "All set: the firmware only starts what your keys signed."
     if command -v sbctl >/dev/null; then
-      if sbctl verify 2>/dev/null | grep -q 'is not signed'; then say "but some boot files aren't signed: sbctl verify"; fi
+      if grep -q 'is not signed' <<<"$(sbctl verify 2>/dev/null)"; then say "but some boot files aren't signed: sbctl verify"; fi
     fi
   elif ! prepared; then
     say "Next: archelon-secureboot prepare   (then restart once to check it all starts)"
@@ -190,7 +190,7 @@ EOF
   # it with Secure Boot on anyway.
   grep -q '^editor' "$ESP/loader/loader.conf" || echo "editor no" >> "$ESP/loader/loader.conf"
 
-  if sbctl verify 2>/dev/null | grep -q 'is not signed'; then
+  if grep -q 'is not signed' <<<"$(sbctl verify 2>/dev/null)"; then
     sbctl verify || true
     die "some boot files aren't signed (above); archelon-secureboot undo puts the old setup back"
   fi

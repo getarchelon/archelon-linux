@@ -1,5 +1,7 @@
 import QtQuick
 import qs.Common
+import qs.Services
+import "../../Common/WidgetPlacement.js" as Placement
 
 QtObject {
     id: root
@@ -168,22 +170,41 @@ QtObject {
         }
         if (hasSavedPosition)
             return;
+        // A saved size below what the widget draws at (an installer's guess) would have
+        // freeSpot, and every widget placed after it, think it smaller than it is.
+        if (savedWidth < widgetWidth || savedHeight < widgetHeight)
+            saveSize(Math.max(savedWidth, widgetWidth), Math.max(savedHeight, widgetHeight));
         const spot = lockScreen ? Qt.point(screenWidth / 2 - widgetWidth / 2, screenHeight / 2 - widgetHeight / 2) : freeSpot(widgetWidth, widgetHeight);
         savePosition(Math.max(0, Math.min(spot.x, screenWidth - widgetWidth)), Math.max(0, Math.min(spot.y, screenHeight - widgetHeight)));
     }
 
-    // Where the other desktop widgets on this screen are, in pixels.
-    function placedRects() {
-        const rects = [];
+    // The other desktop widgets on this screen: where the placed ones are, in pixels, and
+    // the sizes of the unplaced ones ahead of this one in the list (a fresh install's set
+    // has sizes but no places until the shell first shows them).
+    function otherWidgets() {
+        const rects = [], pending = [];
+        let ahead = true;
         for (const inst of SettingsData.desktopWidgetInstances || []) {
-            if (!inst || inst.id === instanceId || inst.enabled === false)
+            if (!inst)
+                continue;
+            if (inst.id === instanceId) {
+                ahead = false;
+                continue;
+            }
+            if (inst.enabled === false || !DesktopWidgetRegistry.showsOnScreen(inst.config?.displayPreferences ?? ["all"], screen))
                 continue;
             const key = inst.config?.syncPositionAcrossScreens ? "_synced" : screenKey;
             const pos = SessionData.desktopWidgetInstancePositions[inst.id]?.[key];
-            if (!pos || pos.x === undefined)
+            const w = pos?.width ?? 280, h = pos?.height ?? 180;
+            if (!pos || pos.x === undefined) {
+                if (ahead)
+                    pending.push({
+                        w: w,
+                        h: h
+                    });
                 continue;
+            }
             const synced = key === "_synced";
-            const w = pos.width ?? 280, h = pos.height ?? 180;
             rects.push({
                 x: anchoredPosition(pos.anchorX, synced ? pos.x * screenWidth : pos.x, screenWidth, w),
                 y: anchoredPosition(pos.anchorY, synced ? pos.y * screenHeight : pos.y, screenHeight, h),
@@ -191,23 +212,19 @@ QtObject {
                 h: h
             });
         }
-        return rects;
+        return {
+            rects: rects,
+            pending: pending
+        };
     }
 
     // A new widget's place: the first free spot in a column down the right of the screen,
     // below the bar; when a column is full, the next one to its left. Never on top of
-    // another widget while there's room.
+    // another widget while there's room (Common/WidgetPlacement.js).
     function freeSpot(w, h) {
-        const margin = 32, top = 64, gap = 16;
-        const rects = placedRects();
-        const clear = (x, y) => rects.every(r => x + w + gap <= r.x || r.x + r.w + gap <= x || y + h + gap <= r.y || r.y + r.h + gap <= y);
-        for (let x = screenWidth - margin - w; x >= margin; x -= w + gap) {
-            for (let y = top; y + h <= screenHeight - margin; y += 8) {
-                if (clear(x, y))
-                    return Qt.point(x, y);
-            }
-        }
-        return Qt.point(screenWidth - margin - w, top);
+        const others = otherWidgets();
+        const spot = Placement.columnSpotInOrder(screenWidth, screenHeight, w, h, others.rects, others.pending);
+        return Qt.point(spot.x, spot.y);
     }
 
     function dragMoveTo(startX, startY, dx, dy) {

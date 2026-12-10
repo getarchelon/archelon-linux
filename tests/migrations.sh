@@ -29,6 +29,8 @@ exec "\$@"
 EOF
 chmod +x "$TMP/bin/fake-sudo"
 export ARCHELON_SUDO=$TMP/bin/fake-sudo ARCHELON_OS_RELEASE=$TMP/os-release ARCHELON_SELF=$TMP/usr-local-bin/archelon-update
+# No snapshots of the machine running the tests (its snapper would take them).
+export ARCHELON_SNAPPER_CONFIG=$TMP/no-snapper-config
 # Archelon Shell is built into the temp folder (on an Archelon machine, archelon-update
 # rebuilds it), from fonts already "cached" so nothing is downloaded.
 export ARCHELON_SHELL_DEST=$TMP/shell-dest
@@ -1091,7 +1093,7 @@ LOCK=$XDG_STATE_HOME/archelon/update.pid
 USTATE=$XDG_STATE_HOME/archelon/update-state
 printf '#!/bin/sh\nprintf "%%s|" "$@" >> "%s/notify.log"; echo >> "%s/notify.log"\n' "$TMP" "$TMP" > "$TMP/bin/notify-send"
 chmod +x "$TMP/bin/notify-send"
-bgupdate() { PATH=$TMP/bin:$PATH update --background "$@"; }
+bgupdate() { PATH=$TMP/bin:$PATH update --background; }
 notes() { wc -l < "$TMP/notify.log" 2>/dev/null | tr -d ' ' || echo 0; }
 age_state() { sed -i "s/^time=.*/time=$(($(date +%s) - 7 * 3600))/" "$USTATE"; }
 : > "$TMP/notify.log"
@@ -1166,7 +1168,7 @@ expect "os-release too: written by rename" "$(grep -c "install -Dm644 .* $ARCHEL
 echo "== Archelon Shell is swapped in, never removed first"
 SD=$ARCHELON_SHELL_DEST
 old_shell() { rm -rf "$SD" "$SD".archelon-*; mkdir -p "$SD"; echo old > "$SD/shell.qml"; rm -f "$XDG_STATE_HOME/archelon/shell.key"; }
-new_shell() { cmp -s "$SD/shell.qml" "$ARCHELON_ROOT/shell/src/shell.qml" && echo new || echo "$(cat "$SD/shell.qml" 2>/dev/null || echo missing)"; }
+new_shell() { cmp -s "$SD/shell.qml" "$ARCHELON_ROOT/shell/src/shell.qml" && echo new || cat "$SD/shell.qml" 2>/dev/null || echo missing; }
 leftovers() { ls -d "$SD".archelon-* 2>/dev/null | wc -l | tr -d ' '; }
 fixture eight
 old_shell; update; st=$?
@@ -1216,7 +1218,11 @@ fixture nine
 printf '#!/bin/sh\n[ -e "%s/db.lck" ] && { echo "unable to lock database" >&2; exit 1; }\necho "$*" >> "%s/pacman.log"\n' "$TMP" "$TMP" > "$TMP/bin/pacman"
 chmod +x "$TMP/bin/pacman"
 touch "$TMP/db.lck"
-PACMAN_DB_LOCK=$TMP/db.lck PATH=$TMP/bin:$PATH "$ARCHELON_ROOT/system/usr/local/bin/archelon-update" --no-pull </dev/null >"$TMP/out" 2>&1; st=$?
+# Nothing using the database, whatever runs on this machine (CI runners have packagekitd).
+mkdir -p "$TMP/idlebin"
+printf '#!/bin/sh\nexit 1\n' > "$TMP/idlebin/pgrep"; cp "$TMP/idlebin/pgrep" "$TMP/idlebin/sudo"
+chmod +x "$TMP/idlebin/pgrep" "$TMP/idlebin/sudo"
+PACMAN_DB_LOCK=$TMP/db.lck PATH=$TMP/idlebin:$TMP/bin:$PATH "$ARCHELON_ROOT/system/usr/local/bin/archelon-update" --no-pull </dev/null >"$TMP/out" 2>&1; st=$?
 expect "stale lock removed, pacman -Syu runs" "$st $([[ -e $TMP/db.lck ]] && echo locked || echo free) $(grep -c -- '-Syu --noconfirm' "$TMP/pacman.log")" "0 free 1"
 rm -f "$TMP/bin/pacman"
 
@@ -1262,13 +1268,22 @@ for c in systemctl hyprctl Hyprland notify-send archelon-shell quickshell pkill 
   printf '#!/bin/sh\nexit 0\n' > "$STUBS/$c"; chmod +x "$STUBS/$c"
 done
 printf '#!/bin/sh\necho "$*" >> "$TWICE_ROOT_LOG"\nexit 0\n' > "$STUBS/log-sudo"; chmod +x "$STUBS/log-sudo"
+# Every call is a new second, so a migration that makes a dated backup on its second run
+# always shows here, not only when the two runs happen to straddle a second.
+cat > "$STUBS/date" <<EOF
+#!/bin/sh
+n=\$((\$(cat "\$TWICE_ROOT_LOG.tick" 2>/dev/null || echo 0) + 1)); echo "\$n" > "\$TWICE_ROOT_LOG.tick"
+case "\$*" in *%S*) exec $(command -v date) -d "@\$((1800000000 + n))" "\$@" ;; esac
+exec $(command -v date) "\$@"
+EOF
+chmod +x "$STUBS/date"
 snapshot() { (cd "$1" && find . -path ./.cache -prune -o \( -type f -o -type l \) -print0 | LC_ALL=C sort -z \
   | xargs -0r sh -c 'for f; do if [ -L "$f" ]; then printf "%s -> %s\n" "$f" "$(readlink "$f")"; else printf "%s %s\n" "$f" "$(sha256sum < "$f")"; fi; done' sh); }
 for f in "$ARCHELON_ROOT"/migrations/*.sh; do
   n=${f##*/}; n=${n%.sh}
   T2=$TMP/twice/$n
   mkdir -p "$T2/home/.config" "$T2/run"
-  cp -r "$ARCHELON_ROOT"/config/. "$T2/home/.config/"
+  cp -R "$ARCHELON_ROOT"/config/. "$T2/home/.config/"
   (
     export HOME=$T2/home XDG_CONFIG_HOME=$T2/home/.config XDG_STATE_HOME=$T2/home/.local/state \
       XDG_DATA_HOME=$T2/home/.local/share XDG_CACHE_HOME=$T2/home/.cache XDG_RUNTIME_DIR=$T2/run \

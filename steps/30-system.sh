@@ -136,7 +136,7 @@ install_system() {
     # Same inputs, same order, as the USB image build (archelon-iso build.sh).
     key=$("$ARCHELON_ROOT/shell/key.sh")
     if [[ -f $ARCHELON_ROOT/prebuilt/shell/shell.qml && $(cat "$ARCHELON_ROOT/prebuilt/shell.key" 2>/dev/null) = "$key" ]]; then
-      cp -r "$ARCHELON_ROOT/prebuilt/shell" "$shell_tmp/shell"
+      cp -R "$ARCHELON_ROOT/prebuilt/shell" "$shell_tmp/shell"
       as_root rm -rf /usr/share/archelon/shell
       as_root mkdir -p /usr/share/archelon
       as_root cp -r "$shell_tmp/shell" /usr/share/archelon/shell

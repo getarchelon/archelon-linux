@@ -311,7 +311,7 @@ for d in "$ARCHELON_ROOT"/plugins/*/; do
   expect "$(basename "$d") is valid" "$(has "$(P check "$d")" ": valid")" yes
 done
 rm -rf "$TMP/system"; mkdir -p "$TMP/system"
-cp -r "$ARCHELON_ROOT"/plugins/*/ "$TMP/system/"
+cp -R "$ARCHELON_ROOT"/plugins/*/ "$TMP/system/"
 rm -f "$TMP/system/catalog.toml"
 P rebuild >/dev/null
 expect "they're all enabled, as built-ins" "$(P list | grep -c 'built-in')" "$(find "$ARCHELON_ROOT/plugins" -mindepth 1 -maxdepth 1 -type d | wc -l)"

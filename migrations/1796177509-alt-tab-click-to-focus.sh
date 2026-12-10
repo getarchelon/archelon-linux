@@ -11,6 +11,8 @@ input=$conf/user/input.lua
 switcher=$conf/user/switcher.lua
 [[ -f $binds && ! -L $binds ]] || exit 0
 [[ -L $switcher ]] && exit 0
+# Already done (a second run): leave switcher.lua and the binds as they are, no new backup.
+[[ -f $switcher ]] && grep -q 'user\.switcher' "$binds" && exit 0
 
 hypr_ok() {
   [[ -x $conf/check.sh ]] && has_cmd Hyprland || return 2

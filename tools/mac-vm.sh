@@ -148,8 +148,8 @@ fetch_alarm() {
   gnupg=$(mktemp -d "$CACHE/gnupg.XXXXXX"); chmod 700 "$gnupg"
   curl -fsSL "https://keyserver.ubuntu.com/pks/lookup?op=get&search=0x$ALARM_KEY" \
     | gpg --homedir "$gnupg" --batch --quiet --import 2>/dev/null || true
-  if ! gpg --homedir "$gnupg" --batch --status-fd 1 --verify "$tar.sig" "$tar" 2>/dev/null \
-       | grep -q "^\[GNUPG:\] VALIDSIG .* $ALARM_KEY\$"; then
+  if ! grep -q "^\[GNUPG:\] VALIDSIG .* $ALARM_KEY\$" \
+       <<<"$(gpg --homedir "$gnupg" --batch --status-fd 1 --verify "$tar.sig" "$tar" 2>/dev/null)"; then
     rm -rf "$gnupg"; rm -f "$tar" "$tar.sig"
     die "Arch Linux ARM's signature didn't check out; the download was removed (run again)"
   fi
@@ -261,7 +261,7 @@ build_disk() {
   mkfile -n "${VM_DISK_GB}g" "$img"
   # (No -q: sgdisk 1.0.10 then quietly writes nothing.)
   sgdisk -o -n 1:1M:+2G -t 1:EF00 -c 1:boot -n 2:0:0 -t 2:8305 -c 2:archelon "$img" >/dev/null
-  sgdisk -p "$img" | grep -q ' EF00 ' || die "couldn't partition the disk"
+  grep -q ' EF00 ' <<<"$(sgdisk -p "$img")" || die "couldn't partition the disk"
   esp="$img@@1M"
   mformat -i "$esp" -F -v BOOT -T $((2 * 1024 * 1024 * 2)) -h 64 -s 32 :: \
     || die "couldn't format the EFI partition"
