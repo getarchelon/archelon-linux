@@ -911,7 +911,6 @@ Singleton {
 
     function syncDmsWindowFloatingRule(rules, onDone) {
         const rule = rules.find(rule => rule.id === dmsFloatingRuleId && rule.enabled !== false && rule.actions?.openFloating === true);
-        dmsWindowFloatingActive = rule !== undefined;
         if (!rule || dmsRuleMatchesCurrentAppId(rule)) {
             onDone?.();
             return;
@@ -954,10 +953,7 @@ Singleton {
             "actions": {
                 "openFloating": true
             }
-        } : null, () => {
-            dmsWindowFloatingActive = enabled;
-            onDone?.();
-        });
+        } : null, onDone);
     }
 
     function ensureDmsOpaqueRule(rules) {
