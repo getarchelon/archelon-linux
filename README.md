@@ -8,7 +8,7 @@
   <a href="https://archelon.sh"><img src="https://img.shields.io/badge/archelon.sh-website-0ea5e9" alt="Website"></a>
 </p>
 
-<p align="center"><img src="docs/screenshots/desktop.png" alt="The Archelon desktop: a flat bar on the top edge, and clock, weather, calendar and agent-limit widgets over a wallpaper of cherry blossom at dusk" width="860"></p>
+<p align="center"><img src="docs/screenshots/desktop.png" alt="The Archelon desktop: the workspaces, the time and the icons along the top, clock, weather, calendar and agent-limit widgets over an underwater wallpaper, and the Dock at the bottom" width="860"></p>
 
 Archelon is Arch Linux built around AI agents. Your assistants come installed,
 know where everything on the system is, and can change it for
@@ -34,7 +34,7 @@ thin accent line, sharp 2 px corners on panels and windows alike, Inter type wit
 Mono for the figures, a flat bar along the top edge, and quick motion with no shadows.
 Everything follows one accent colour, so `archelon-theme crimson` turns every blue line red.
 
-<p align="center"><img src="docs/screenshots/windows.png" alt="Two terminals tiled by Hyprland: fastfetch and btop" width="860"></p>
+<p align="center"><img src="docs/screenshots/windows.png" alt="Three terminals tiled by Hyprland: fastfetch, btop and ls" width="860"></p>
 
 **Super+Space** is one search for everything: apps, open windows, files, settings and
 Archelon's own actions, with instant answers. Type `apps ` to browse everything installed,
@@ -42,8 +42,8 @@ grouped by what it's for.
 
 <table>
   <tr>
-    <td width="62%"><img src="docs/screenshots/search.png" alt="The search browsing installed apps grouped by use, over a terminal"></td>
-    <td width="38%"><img src="docs/screenshots/answer.png" alt="The search answering 5 km in miles"></td>
+    <td width="50%"><img src="docs/screenshots/search.png" alt="The search browsing installed apps grouped by use"></td>
+    <td width="50%"><img src="docs/screenshots/answer.png" alt="The search answering 5 km in miles"></td>
   </tr>
   <tr>
     <td>Browse apps by use (<code>apps </code>)</td>
@@ -182,7 +182,7 @@ archelon-theme wallpaper    # colours from your wallpaper
 archelon-theme light        # or dark, toggle
 ```
 
-<p align="center"><img src="docs/screenshots/themes.png" alt="The same desktop in four themes: crimson, ember, violet and ocean" width="860"></p>
+<p align="center"><img src="docs/screenshots/themes.png" alt="The same desktop in four themes, each with its own wallpaper: ocean, crimson, violet and white" width="860"></p>
 
 40 wallpapers come with it: silk ribbons, dunes, pixel-art mountains and cities, and anime
 scenes. Each one leads with a colour, so picking a theme picks a wallpaper to match.
