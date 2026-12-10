@@ -70,6 +70,35 @@ a desktop widget show how much of each plan's limit you've used.
 Beacon › Plugins › Create hands a description to one of them in a terminal: it asks what
 to call the plugin, builds it, tests it, and asks before publishing.
 
+### CommandSlate
+
+[CommandSlate](https://commandslate.ai), the agentic desktop workspace (threads, agents,
+terminals and git in one window), comes installed on x86_64, set up for Archelon: the four
+agents above ready in it, its colours following `archelon-theme` (an **Archelon** theme
+that changes with the accent and light/dark mode), and `~/Developer` as its workspace
+folder. It updates itself. `archelon-commandslate` manages it:
+
+| | |
+| --- | --- |
+| `archelon-commandslate install` | Download the current Linux build from commandslate.ai's feed, check its SHA-512, install it in your home with a launcher entry (`--if-online`: offline, do nothing) |
+| `archelon-commandslate configure` | The Archelon setup again (settings you've changed in CommandSlate are kept) |
+| `archelon-commandslate status` | What's installed, where, and which agents it finds |
+
+Installed offline from the USB stick, it downloads at the first login that's online.
+`--no-ai` leaves it out.
+
+### Neovim
+
+`nvim` starts with Archelon's own small config when you have none: lazy.nvim, treesitter,
+telescope (with fd and ripgrep), which-key, gitsigns, lualine, and language servers
+through Mason for TypeScript/JavaScript, Python, Go, Rust and C# (each once its language
+is installed, from the developer menu or yourself). Its colours follow `archelon-theme`
+live. Space is the leader; press it and wait for the list, and `:help archelon` has every
+key. Offline (a USB install) it opens straight away with its keys and a built-in colour
+scheme; the plugins download in the background the first time it starts online. The
+config lands in `~/.config/nvim` once and is yours from then on: Archelon never changes
+it, and a config of your own is never touched. The original is `nvim/` in this repo.
+
 ## What you get
 
 | In the launcher | |

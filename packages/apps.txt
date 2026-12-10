@@ -6,6 +6,8 @@ github-cli             # gh
 
 # Terminal tools
 neovim
+tree-sitter-cli        # Neovim's treesitter builds its highlighting parsers with it
+unzip                  # Neovim's Mason unpacks language servers with it
 lazygit
 ripgrep
 fd

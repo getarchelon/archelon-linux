@@ -1,0 +1,123 @@
+*archelon.txt*  Archelon's Neovim: what it has and every key
+
+==============================================================================
+CONTENTS                                                    *archelon*
+
+  1. What it is ........................ |archelon-intro|
+  2. Keys .............................. |archelon-keys|
+  3. Languages ......................... |archelon-languages|
+  4. Colours ........................... |archelon-colours|
+  5. Without internet .................. |archelon-offline|
+  6. Making it yours ................... |archelon-yours|
+
+==============================================================================
+1. WHAT IT IS                                               *archelon-intro*
+
+A small Neovim setup that Archelon puts in ~/.config/nvim when you have no
+config of your own. It uses:
+
+  lazy.nvim       plugin manager             :Lazy       <Space>L
+  treesitter      highlighting and indenting
+  telescope       find files, text, symbols  (fd and ripgrep)
+  which-key       shows the keys that follow  <Space>, after a moment
+  gitsigns        git changes in the margin, hunks
+  lualine         the status line
+  Mason           language servers           :Mason      <Space>M
+  base46          the colours archelon-theme drives
+
+The leader key is <Space>. Press it and wait: which-key lists what follows.
+
+==============================================================================
+2. KEYS                                                     *archelon-keys*
+
+General ~
+  <Space>w          save
+  <Space>q          close the window          <Space>Q   quit Neovim
+  <Space>e          file explorer (netrw) in this file's folder
+  <Esc>             clear the search highlight
+  <Space>?          this help
+
+Windows and buffers ~
+  <C-h> <C-j> <C-k> <C-l>   move to the window left, below, above, right
+  <Space>-          split below               <Space>|   split right
+  <S-h> <S-l>       previous / next buffer    <Space>bd  close the buffer
+
+Editing ~
+  < >               (visual) indent, keeping the selection
+  J K               (visual) move the selected lines down / up
+  Yanks and pastes use the desktop clipboard.
+
+Find (telescope) ~
+  <Space><Space>    files                     <Space>ff  files
+  <Space>fg         text in the project (ripgrep)
+  <Space>fw         the word under the cursor
+  <Space>fb         open buffers              <Space>fr  recent files
+  <Space>f/         search this file          <Space>fs  symbols in this file
+  <Space>fd         diagnostics               <Space>fh  help
+  <Space>fk         every key
+  In the list: <C-j>/<C-k> move, <CR> opens, <C-x>/<C-v> open in a split.
+
+Code (when a language server runs) ~
+  gd                go to the definition      gD   the declaration
+  gr                references                gI   implementations
+  gy                type definition
+  K                 documentation under the cursor
+  <C-s>             (insert) signature help
+  <Space>cr         rename                    <Space>ca  code action
+  <Space>cf         format                    <Space>cd  line diagnostics
+  <Space>cl         all diagnostics in a list
+  ]d [d             next / previous diagnostic (Neovim's own)
+  Completion pops up as you type; <C-n>/<C-p> move, <C-y> accepts.
+
+Git ~
+  ]h [h             next / previous changed hunk
+  <Space>hs         stage the hunk            <Space>hr  reset the hunk
+  <Space>hS         stage the file            <Space>hp  preview the hunk
+  <Space>hb         blame the line            <Space>hd  diff against the index
+  <Space>gs         changed files             <Space>gc  commits
+
+==============================================================================
+3. LANGUAGES                                                *archelon-languages*
+
+Language servers for the languages in Archelon's developer menu. Mason
+installs each one in the background once that language's own tools are on
+the machine; a server you installed yourself is used instead.
+
+  TypeScript, JavaScript   typescript-language-server   needs Node (npm)
+  Python                   basedpyright                 needs python3
+  Go                       gopls                        needs Go
+  Rust                     rust-analyzer                needs cargo
+  C#, .NET                 csharp-ls                    needs the .NET SDK
+  Lua                      lua-language-server
+
+The list is in lua/archelon/lsp.lua. :Mason shows what is installed.
+Highlighting parsers need tree-sitter's CLI, which Archelon installs.
+
+==============================================================================
+4. COLOURS                                                  *archelon-colours*
+
+The colours follow archelon-theme (Beacon > Theme, or `archelon-theme ocean`):
+Archelon Shell writes colors/dms.lua here whenever the accent or light/dark
+mode changes, and an open Neovim picks it up straight away. Tune the base
+scheme and how strongly it is tinted under `matugenTemplateNeovimSettings` in
+~/.config/dms/settings.json. Until the plugins are downloaded, Neovim's own
+habamax scheme stands in.
+
+==============================================================================
+5. WITHOUT INTERNET                                         *archelon-offline*
+
+Neovim starts fine offline: the keys and options are there, the plugins are
+not yet. Nothing is downloaded while it starts; a moment later, when
+github.com answers, the plugins download in the background (restart Neovim
+to use them), then the parsers and language servers. Offline nothing is tried
+and nothing is said.
+
+==============================================================================
+6. MAKING IT YOURS                                          *archelon-yours*
+
+~/.config/nvim is yours: Archelon copied it once and never changes it again.
+To start over from Archelon's copy, move the folder away and copy the nvim
+folder of your Archelon checkout back in its place (`cat
+~/.local/state/archelon/repo` prints where the checkout is).
+
+ vim:tw=78:ts=8:ft=help:norl:

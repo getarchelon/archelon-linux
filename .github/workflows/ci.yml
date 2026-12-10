@@ -19,7 +19,8 @@ jobs:
             tools/*.sh tests/*.sh \
             system/usr/local/bin/archelon-update system/usr/local/bin/archelon-rollback migrations/*.sh \
             system/usr/local/bin/archelon-secureboot system/usr/local/bin/archelon-docker-sudoless \
-            system/usr/local/bin/archelon-fingerprint system/usr/local/bin/archelon-dev
+            system/usr/local/bin/archelon-fingerprint system/usr/local/bin/archelon-commandslate \
+            system/usr/local/bin/archelon-dev
           python3 -m py_compile system/usr/local/bin/archelon-theme \
             system/usr/local/bin/archelon-plugin system/usr/local/bin/archelon-style \
             branding/logo/generate.py

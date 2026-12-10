@@ -10,6 +10,7 @@ TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 export ARCHELON_ROOT DRY_RUN=0 HOME=$TMP/home XDG_CONFIG_HOME=$TMP/home/.config \
   XDG_STATE_HOME=$TMP/home/.local/state XDG_CACHE_HOME=$TMP/home/.cache ARCHELON_LOG=$TMP/log
 unset HYPRLAND_INSTANCE_SIGNATURE ARCHELON_DIR   # never reload the real desktop
+unset COMMANDSLATE_DATA_DIR                      # ...nor write into a running CommandSlate's data
 # ...nor reach the real session's systemd (shell restarts, timers).
 unset DBUS_SESSION_BUS_ADDRESS
 export XDG_RUNTIME_DIR=$TMP/run
@@ -1087,6 +1088,114 @@ fake_zsh
   expect "second run: the line isn't doubled" "$MIGRATION_STATUS $(grep -c 'archelon/zshrc' "$HOME/.zshrc")" "0 1"
 )
 rm -f "$TMP/bin/zsh" "$HOME/.zshrc"
+
+echo "== 1796942636-neovim-config"
+W=1796942636-neovim-config
+NV=$XDG_CONFIG_HOME/nvim
+DMS=$XDG_CONFIG_HOME/dms/settings.json
+nvim_reset() { rm -rf "$NV" "$TMP/dotfiles"; mkdir -p "${DMS%/*}"; echo '{"a":1}' > "$DMS"; }
+nvim_reset
+migrate
+expect "no ~/.config/nvim: Archelon's config, the same as the repo's" \
+  "$MIGRATION_STATUS $(diff -r "$ARCHELON_ROOT/nvim" "$NV" >/dev/null && echo same)" "0 same"
+expect "the shell's Neovim colours turned on, other settings kept" \
+  "$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["matugenTemplateNeovim"], d["a"])' "$DMS")" "True 1"
+echo '-- mine' >> "$NV/init.lua"
+migrate
+expect "second run: your edits kept" "$MIGRATION_STATUS $(tail -1 "$NV/init.lua")" "0 -- mine"
+nvim_reset; echo '{"matugenTemplateNeovim": false}' > "$DMS"
+mkdir -p "$NV/colors" "$NV/lua/lualine/themes"
+echo shell > "$NV/colors/dms.lua"; echo shell > "$NV/lua/lualine/themes/dms.lua"
+migrate
+expect "only the shell's colours there: config added, colours kept, Neovim colours left off" \
+  "$MIGRATION_STATUS $([[ -f $NV/init.lua ]] && echo init) $(cat "$NV/colors/dms.lua") $(grep -c false "$DMS")" "0 init shell 1"
+nvim_reset; mkdir -p "$NV"; echo 'set number' > "$NV/init.vim"
+migrate
+expect "your own config (init.vim): left alone" "$MIGRATION_STATUS $(ls "$NV" | flat) $(grep -c Neovim "$DMS")" "0 init.vim 0"
+nvim_reset; mkdir -p "$TMP/dotfiles"; ln -s "$TMP/dotfiles" "$NV"
+migrate
+expect "a link to your dotfiles, even empty: left alone" "$MIGRATION_STATUS $(ls -A "$TMP/dotfiles" | wc -l | tr -d ' ')" "0 0"
+nvim_reset
+DRY_RUN=1 run_migration "$W" >>"$TMP/out2" 2>&1
+expect "--dry-run: nothing written" "$([[ -e $NV ]] && echo written || echo none)" none
+nvim_reset
+
+echo "== 1796942635-commandslate"
+W=1796942635-commandslate
+PENDING=$XDG_STATE_HOME/archelon/commandslate-pending
+CS_DATA=$HOME/.local/share/commandslate
+fake_uname() { printf '#!/bin/sh\n[ "$1" = -m ] && { echo %s; exit 0; }\n[ "$1" = -s ] && { echo Linux; exit 0; }\nexec /usr/bin/uname "$@"\n' "$1" > "$TMP/bin/uname"; chmod +x "$TMP/bin/uname"; }
+# (PATH already starts with $TMP/bin, where the fakes go.) Not in a subshell, so failures count.
+{ rm -rf "$PENDING" "$CS_DATA" "$HOME/.local/bin/claude"
+  fake_uname x86_64
+  migrate
+  expect "no AI tools: nothing to install later" "$MIGRATION_STATUS $([[ -e $PENDING ]] && echo pending || echo none)" "0 none"
+  mkdir -p "$HOME/.local/bin"; printf '#!/bin/sh\n' > "$HOME/.local/bin/claude"; chmod +x "$HOME/.local/bin/claude"
+  migrate
+  expect "x86_64 with Claude Code: installs at the next login" "$MIGRATION_STATUS $([[ -e $PENDING ]] && echo pending)" "0 pending"
+  rm -f "$PENDING"; fake_uname aarch64
+  migrate
+  expect "ARM (no Linux build): nothing" "$MIGRATION_STATUS $([[ -e $PENDING ]] && echo pending || echo none)" "0 none"
+  fake_uname x86_64
+  mkdir -p "$HOME/.local/share/archelon/apps"; printf '#!/bin/sh\n' > "$HOME/.local/share/archelon/apps/CommandSlate.AppImage"
+  chmod +x "$HOME/.local/share/archelon/apps/CommandSlate.AppImage"
+  mkdir -p "$CS_DATA"; echo '{"workspacesRoot": "/mine"}' > "$CS_DATA/settings.json"
+  migrate
+  expect "installed: set up, your workspace folder kept, the Archelon theme on" \
+    "$MIGRATION_STATUS $(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["workspacesRoot"], d["themeId"])' "$CS_DATA/settings.json")" \
+    "0 /mine custom.archelon"
+  expect "installed: the theme plugin and the shell's hook written" \
+    "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["contributes"]["themes"])' "$CS_DATA/plugins/theme-archelon/plugin.json") $(grep -c 'archelon-commandslate theme' "$XDG_CONFIG_HOME/matugen/dms/configs/commandslate.toml")" \
+    "['archelon'] 1"
+  expect "a theme CommandSlate accepts: id, name, dark, tokens" \
+    "$(python3 -c 'import json,sys; t=json.load(open(sys.argv[1])); print(t["id"], t["name"], type(t["dark"]).__name__, t["basedOn"], t["tokens"]["primary"])' "$CS_DATA/plugins/theme-archelon/themes/archelon.json")" \
+    "archelon Archelon bool carbon #0ea5e9"
+  [[ -f $CS_DATA/settings.json ]] || tail -5 "$TMP/out2" | sed 's/^/        /'
+  rm -rf "$CS_DATA" "$HOME/.local/share/archelon/apps" "$HOME/.local/bin/claude" "$TMP/bin/uname" "$HOME/Developer"
+}
+
+echo "== archelon-commandslate"
+CS=$ARCHELON_ROOT/system/usr/local/bin/archelon-commandslate
+{ fake_uname aarch64
+  out=$("$CS" install --if-online 2>&1); st=$?
+  expect "install --if-online, no build for this machine: succeeds, does nothing" "$st $(grep -c skipped <<<"$out")" "0 1"
+  "$CS" install >/dev/null 2>&1; st=$?
+  expect "install, no build for this machine: fails" "$st" 1
+  fake_uname x86_64
+  printf '#!/bin/sh\nexit 6\n' > "$TMP/bin/curl"; chmod +x "$TMP/bin/curl"
+  out=$("$CS" install --if-online 2>&1); st=$?
+  expect "install --if-online, offline: succeeds, does nothing" "$st $(grep -c offline <<<"$out") $([[ -e $HOME/.local/share/archelon/apps ]] && echo files || echo none)" "0 1 none"
+  # A feed served from the temp folder: a good AppImage, then one whose checksum is wrong.
+  mkdir -p "$TMP/feed"; printf '#!/bin/sh\necho app "$@"\n' > "$TMP/feed/CommandSlate-9.9.9-x86_64.AppImage"
+  sha=$(python3 -c 'import base64,hashlib,sys; print(base64.b64encode(hashlib.sha512(open(sys.argv[1],"rb").read()).digest()).decode())' "$TMP/feed/CommandSlate-9.9.9-x86_64.AppImage")
+  size=$(wc -c < "$TMP/feed/CommandSlate-9.9.9-x86_64.AppImage" | tr -d ' ')
+  feed() { printf 'version: 9.9.9\nfiles:\n  - url: CommandSlate-9.9.9-x86_64.AppImage\n    sha512: %s\n    size: %s\n  - url: CommandSlate-9.9.9-amd64.deb\n    sha512: x\n    size: 1\npath: CommandSlate-9.9.9-x86_64.AppImage\n' "$1" "$size" > "$TMP/feed/latest-linux.yml"; }
+  cat > "$TMP/bin/curl" <<EOF
+#!/bin/sh
+out= url=
+while [ \$# -gt 0 ]; do
+  case \$1 in -o) out=\$2; shift ;; http*) url=\$1 ;; esac
+  shift
+done
+f=$TMP/feed/\${url##*/}
+[ -f "\$f" ] || exit 22
+[ -z "\$out" ] || cp "\$f" "\$out"
+EOF
+  feed "AAAA"
+  ARCHELON_COMMANDSLATE_FEED=https://feed.test "$CS" install >/dev/null 2>&1; st=$?
+  expect "a download that doesn't match the feed's SHA-512: refused, nothing installed" \
+    "$st $([[ -e $HOME/.local/share/archelon/apps/CommandSlate.AppImage ]] && echo installed || echo none) $(ls -A "$HOME/.local/share/archelon/apps" | wc -l | tr -d ' ')" "1 none 0"
+  feed "$sha"
+  out=$(ARCHELON_COMMANDSLATE_FEED=https://feed.test "$CS" install 2>&1); st=$?
+  ((st == 0)) || tail -5 <<<"$out" | sed 's/^/        /'
+  expect "install: the AppImage, the command, the launcher entry, set up" \
+    "$st $("$HOME/.local/bin/commandslate" x) $(grep -c '^StartupWMClass=commandslate-react$' "$HOME/.local/share/applications/commandslate-react.desktop") $(cat "$HOME/.local/share/archelon/apps/CommandSlate.version") $([[ -f $HOME/.local/share/commandslate/plugins/theme-archelon/themes/archelon.json ]] && echo themed)" \
+    "0 app x 1 9.9.9 themed"
+  out=$(ARCHELON_COMMANDSLATE_FEED=https://feed.test "$CS" install 2>&1); st=$?
+  expect "install again: already installed, nothing downloaded" "$st $(grep -c 'already installed (9.9.9)' <<<"$out")" "0 1"
+  rm -rf "$TMP/bin/curl" "$TMP/bin/uname" "$TMP/feed" "$HOME/.local/share/archelon/apps" "$HOME/.local/bin/commandslate" \
+    "$HOME/.local/share/applications" "$HOME/.local/share/commandslate" "$HOME/Developer"
+}
 
 # ---- surviving interruption and failure ---------------------------------------------
 LOCK=$XDG_STATE_HOME/archelon/update.pid
