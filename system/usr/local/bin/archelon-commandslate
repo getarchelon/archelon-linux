@@ -19,6 +19,11 @@
 #       this whenever the theme changes; an open CommandSlate picks it up within seconds.
 #   archelon-commandslate status
 #       What's installed, and where.
+#   archelon-commandslate remove
+#       Take away what install put in your home: the AppImage, the `commandslate`
+#       command, the launcher entry, its icons and the theme hook. Your CommandSlate data
+#       and settings (~/.local/share/commandslate) stay, for a later install. One
+#       installed some other way (a package) is left to pacman.
 set -Eeuo pipefail
 
 FEED=${ARCHELON_COMMANDSLATE_FEED:-https://updates.commandslate.ai/command-slate/desktop/stable}
@@ -380,8 +385,28 @@ cmd_status() {
   else echo "theme: not set up (archelon-commandslate configure)"; fi
 }
 
+cmd_remove() {
+  local f gone=0 other
+  for f in "$APP" "$APP_DIR/CommandSlate.version" "$BIN" "$DESKTOP" \
+           "$CONFIG_HOME/matugen/dms/configs/commandslate.toml" "$ICONS"/*/apps/"$DESKTOP_ID".png; do
+    [[ -e $f || -L $f ]] || continue
+    rm -f "$f" && gone=1
+  done
+  rmdir "$APP_DIR" 2>/dev/null || true
+  if ((gone)); then
+    command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database -q "${DESKTOP%/*}" 2>/dev/null || true
+    command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -q -t -f "$ICONS" 2>/dev/null || true
+    say "removed CommandSlate (your data and settings stay in $CS_DATA)"
+  elif other=$(system_install); then
+    say "installed outside Archelon ($other): remove it with its package manager"
+  else
+    say "not installed"
+  fi
+}
+
 case ${1:-} in
   install) shift; cmd_install "$@" ;;
+  remove) cmd_remove ;;
   configure) cmd_configure ;;
   theme) cmd_theme ;;
   status) cmd_status ;;

@@ -71,8 +71,16 @@ tool rustup 'echo "stable-x86_64-unknown-linux-gnu (default)"'
 expect "...with stable it's installed" "$(state_of rust)" "installed"
 tool archelon-commandslate 'echo "archelon-commandslate $*" >> "$T/user.log"'
 expect "CommandSlate: offered once archelon-commandslate is there" "$(state_of commandslate)" "missing"
-tool commandslate 'exit 0'
-expect "...installed when CommandSlate is" "$(state_of commandslate)" "installed"
+mkdir -p "$TMP/home/.local/bin"; touch "$TMP/home/.local/bin/commandslate"
+expect "...installed when archelon-commandslate's command is there (~/.local/bin not on PATH)" "$(state_of commandslate)" "installed"
+rm "$TMP/home/.local/bin/commandslate"
+mkdir -p "$TMP/home/.local/share/applications"; touch "$TMP/home/.local/share/applications/commandslate-react.desktop"
+expect "...or its launcher entry" "$(state_of commandslate)" "installed"
+rm "$TMP/home/.local/share/applications/commandslate-react.desktop"
+tool commandslate-react 'exit 0'
+expect "...or a package's commandslate-react" "$(state_of commandslate)" "installed"
+out=$(dev remove --dry-run commandslate 2>&1)
+expect "remove goes through archelon-commandslate remove" "$(grep -o 'archelon-commandslate remove' <<<"$out")" "archelon-commandslate remove"
 
 echo "== list --json (Beacon reads it)"
 fresh

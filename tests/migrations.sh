@@ -1193,6 +1193,16 @@ EOF
     "0 app x 1 9.9.9 themed"
   out=$(ARCHELON_COMMANDSLATE_FEED=https://feed.test "$CS" install 2>&1); st=$?
   expect "install again: already installed, nothing downloaded" "$st $(grep -c 'already installed (9.9.9)' <<<"$out")" "0 1"
+  mkdir -p "$HOME/.local/share/icons/hicolor/128x128/apps"
+  touch "$HOME/.local/share/icons/hicolor/128x128/apps/commandslate-react.png" "$HOME/.local/share/commandslate/threads.db"
+  out=$("$CS" remove 2>&1); st=$?
+  expect "remove: the app, command, launcher entry, icons and theme hook go" \
+    "$st $(ls "$HOME/.local/share/archelon/apps" "$HOME/.local/bin/commandslate" "$HOME/.local/share/applications/commandslate-react.desktop" \
+            "$HOME/.local/share/icons/hicolor/128x128/apps/commandslate-react.png" "$XDG_CONFIG_HOME/matugen/dms/configs/commandslate.toml" 2>/dev/null | wc -l | tr -d ' ')" "0 0"
+  expect "...your data and settings stay" \
+    "$(ls "$HOME/.local/share/commandslate/threads.db" "$HOME/.local/share/commandslate/settings.json" "$HOME/.local/share/commandslate/plugins/theme-archelon/plugin.json" 2>/dev/null | wc -l | tr -d ' ')" "3"
+  out=$("$CS" remove 2>&1); st=$?
+  expect "remove again: not installed, still fine" "$st $out" "0 archelon-commandslate: not installed"
   rm -rf "$TMP/bin/curl" "$TMP/bin/uname" "$TMP/feed" "$HOME/.local/share/archelon/apps" "$HOME/.local/bin/commandslate" \
     "$HOME/.local/share/applications" "$HOME/.local/share/commandslate" "$HOME/Developer"
 }

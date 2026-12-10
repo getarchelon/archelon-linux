@@ -104,10 +104,13 @@ recipe_done() {
     node) has mise && in_home mise which node >/dev/null 2>&1 ;;
     rust) has rustup && grep -q '^stable' <<<"$(rustup toolchain list 2>/dev/null)" ;;
     commandslate)
-      has commandslate && return 0
-      local f
-      for f in /usr/share/applications/*ommand?late*.desktop \
-               "${XDG_DATA_HOME:-$HOME/.local/share}"/applications/*ommand?late*.desktop; do
+      # archelon-commandslate install: an AppImage, ~/.local/bin/commandslate and
+      # commandslate-react.desktop in your home (~/.local/bin needn't be on PATH here);
+      # or a package (commandslate-react).
+      local f data=${XDG_DATA_HOME:-$HOME/.local/share}
+      has commandslate-react && return 0
+      for f in "$data/archelon/apps/CommandSlate.AppImage" "$HOME/.local/bin/commandslate" \
+               /usr/share/applications/*ommand?late*.desktop "$data"/applications/*ommand?late*.desktop; do
         [[ -e $f ]] && return 0
       done
       return 1 ;;
