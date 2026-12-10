@@ -13,7 +13,7 @@
 #   --with=LIST      extras, comma-separated: dev, creative, office, social, gaming
 #                    (asked at the start if not given)
 #   --gaming         same as --with=gaming
-#   --no-ai          skip Claude Code, Codex, Grok and Antigravity
+#   --no-ai          skip Claude Code, Codex, Grok, Antigravity and CommandSlate
 #   --yes            don't ask before each step
 set -Eeuo pipefail
 

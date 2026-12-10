@@ -159,7 +159,7 @@ install_system() {
   fi
   for f in archelon-screenshot archelon-record archelon-theme archelon-session archelon-shell archelon-style \
            archelon-agent-usage archelon-agent-statusline archelon-widgets archelon-update \
-           archelon-rollback archelon-open-with archelon-titlebars; do
+           archelon-rollback archelon-open-with archelon-titlebars archelon-commandslate; do
     install_root_file "system/usr/local/bin/$f" "/usr/local/bin/$f" 755
   done
   install_terminal_files

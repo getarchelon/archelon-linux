@@ -42,6 +42,22 @@ if [ "$shell_up" = 1 ] && [ ! -e "$state/fingerprint-offered" ] && [ -x /usr/loc
   mkdir -p "$state" && touch "$state/fingerprint-offered"
 fi
 
+# CommandSlate, when the install couldn't download it (offline, from the USB stick): at
+# each login until one is online, in the background. archelon-commandslate does nothing
+# offline; once it's installed the marker goes.
+pending="$state/commandslate-pending"
+if [ -e "$pending" ] && [ -x /usr/local/bin/archelon-commandslate ]; then
+  (
+    command -v nm-online >/dev/null 2>&1 && nm-online -q -t 60 2>/dev/null
+    /usr/local/bin/archelon-commandslate install --if-online >/dev/null 2>&1
+    if /usr/local/bin/archelon-commandslate status 2>/dev/null | grep -q '^CommandSlate '; then
+      rm -f "$pending"
+      notify-send -a Archelon -i commandslate-react "CommandSlate installed" \
+        "Your agents' workspace is ready: CommandSlate, in the launcher." 2>/dev/null
+    fi
+  ) &
+fi
+
 # First login: the Archelon look (black panels, accent hairline, 2px corners, Agents panel).
 if [ "$shell_up" = 1 ] && [ ! -e "$state/style-set" ]; then
   archelon-style agent >/dev/null 2>&1 && mkdir -p "$state" && touch "$state/style-set"
