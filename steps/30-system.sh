@@ -159,9 +159,11 @@ install_system() {
   fi
   for f in archelon-screenshot archelon-record archelon-theme archelon-session archelon-shell archelon-style \
            archelon-agent-usage archelon-agent-statusline archelon-widgets archelon-update \
-           archelon-rollback archelon-open-with archelon-titlebars archelon-commandslate; do
+           archelon-rollback archelon-open-with archelon-titlebars archelon-commandslate archelon-dev; do
     install_root_file "system/usr/local/bin/$f" "/usr/local/bin/$f" 755
   done
+  # The Developer menu's catalogue (archelon-dev reads the repo's first, kept current by updates).
+  install_root_file packages/dev-menu.toml /usr/share/archelon/dev-menu.toml
   install_terminal_files
   install_plugin_system
   install_file_picker

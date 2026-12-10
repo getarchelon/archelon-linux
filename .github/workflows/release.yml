@@ -28,6 +28,7 @@ jobs:
           tests/hardware.sh
           tests/migrations.sh
           tests/fingerprint.sh
+          tests/dev.sh
           tests/releases.sh
           lua5.4 tests/gestures.lua
           sudo ln -sf "$(command -v lua5.4)" /usr/local/bin/lua

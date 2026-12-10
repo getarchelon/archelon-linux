@@ -4,7 +4,7 @@
 
 EXTRA_NAMES=(dev creative office social gaming)
 declare -A EXTRA_INFO=(
-  [dev]="Docker, lazydocker, mise"
+  [dev]="Docker, Zed, Go, Rust, Python + uv, mise, DBeaver, glab (more: \"dev \" in Beacon)"
   [creative]="OBS Studio, Kdenlive, Pinta, Kooha"
   [office]="LibreOffice, Obsidian, Xournal++"
   [social]="Signal, Spotify"

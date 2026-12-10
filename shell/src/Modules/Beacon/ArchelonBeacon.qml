@@ -2,7 +2,7 @@
 // files, every setting, Archelon's own actions, quick answers (sums, units, money,
 // colours, dates). The thinking is in beacon.js (tested in Node), the look
 // in ArchelonBeaconView.qml. IPC: beacon (or the older archelonSpotlight) toggle | open | close | search <text>
-// | apps | scope <apps|files|settings|windows|plugins>.
+// | apps | scope <apps|files|settings|windows|plugins|dev>.
 import QtQuick
 import Quickshell
 import Quickshell.Hyprland
@@ -30,13 +30,15 @@ Scope {
     property string armed: ""     // an action that asks for a second Enter (shut down...)
     // Browsing: a scope narrows the search to one kind of thing (shown as a chip in the
     // search box: "Apps ›"), and in Apps a category drills down ("Apps › Games").
-    property string scope: ""     // "", apps, files, settings, windows, plugins
+    property string scope: ""     // "", apps, files, settings, windows, plugins, dev
     property string category: ""  // apps: a key from Sp.CATEGORIES; plugins: a page ("create", "browse", "p:<id>")
     property var pluginIndex: null   // archelon-plugin's index.json (Beacon entries, plugins, the catalog)
     readonly property var chips: {
         const out = [];
         if (scope)
             out.push(Sp.SCOPES[scope].name);
+        if (scope === "dev")
+            out.push("Install");   // Developer › Install
         if (category)
             out.push(scope === "plugins" ? Sp.pluginPageName(pluginIndex, category) : (Sp.categoryByKey(category) || {}).name || "");
         return out;
@@ -179,7 +181,8 @@ Scope {
         return (AppSearchService.getVisibleApplications() || []).filter(a => a && a.name);
     }
     function scopeRow(sc, subtitle) {
-        return { type: "item", title: sc === "apps" ? "Browse apps by use" : sc === "plugins" ? "Plugins" : "Browse " + Sp.SCOPES[sc].name.toLowerCase(),
+        return { type: "item", title: sc === "apps" ? "Browse apps by use" : sc === "plugins" ? "Plugins"
+                                    : sc === "dev" ? "Developer apps to install" : "Browse " + Sp.SCOPES[sc].name.toLowerCase(),
                  subtitle: subtitle, icon: Sp.SCOPES[sc].icon, tag: "", hint: "⇥ browse", kind: "scope", scope: sc };
     }
 
@@ -226,6 +229,9 @@ Scope {
             for (const r of Sp.pluginRows(pluginIndex, category, q, root.agents))
                 out.push(r.type === "item" && r.kind === "action"
                          ? Object.assign({ boost: 0 }, r) : r);
+        } else if (scope === "dev") {
+            for (const r of Sp.devRows(devList, q))
+                out.push(r);
         } else if (scope === "windows") {
             const w = windowItems().filter(x => !q || Sp.best(q, x.title, x.keywords || []) > 0);
             out.push({ type: "header", title: "Open windows · " + w.length });
@@ -312,7 +318,7 @@ Scope {
             tag: "action", hint: a.confirm ? "↵ twice" : "↵ run", kind: "action", boost: 80
         })).concat(Sp.pluginActions(pluginIndex).map(a => Object.assign({}, a, {
             tag: "plugin", hint: a.confirm ? "↵ twice" : "↵ run", kind: "action", boost: 60
-        })));
+        }))).concat([Sp.devEntry()]);   // Developer: into its page (kind "scope")
     }
     // Files and folders in the ordinary search follow Settings › Beacon ("Include
     // files/folders in results"); the Files scope always shows both.
@@ -366,6 +372,7 @@ Scope {
             out.push(scopeRow("apps", n + " apps installed, grouped by what they're for"));
             out.push(scopeRow("files", "Recently used files and folders"));
             out.push(scopeRow("plugins", "Yours, more to install, or make one with an agent"));
+            out.push(scopeRow("dev", "Editors, runtimes, Docker and dev apps: one-click installs"));
             out.push({ type: "header", title: "Archelon" });
             for (const a of actionItems().filter(a => ["update"].includes(a.id)))
                 out.push(Object.assign({ type: "item" }, a));
@@ -465,7 +472,7 @@ Scope {
             if (r.confirm && armed !== r.id) {
                 armed = r.id;               // shut down & co: a second Enter does it
                 const copy = rows.slice();
-                copy[i] = Object.assign({}, r, { subtitle: "Press ↵ again to " + r.title.toLowerCase(), hint: "↵ again" });
+                copy[i] = Object.assign({}, r, { subtitle: r.confirmText || "Press ↵ again to " + r.title.toLowerCase(), hint: "↵ again" });
                 rows = copy;
                 return;
             }
@@ -546,7 +553,31 @@ Scope {
 
     // ---- plugins: what their search providers found (archelon-plugin serve, debounced there)
     onQueryChanged: if (open && !scope) ArchelonPluginHost.query(query)
-    onScopeChanged: if (scope) ArchelonPluginHost.query("")
+    onScopeChanged: {
+        if (scope)
+            ArchelonPluginHost.query("");
+        if (scope === "dev")
+            devLister.running = true;
+    }
+
+    // ---- the Developer menu: what archelon-dev offers and what's installed -------------
+    property var devList: null   // null until archelon-dev answers; [] when it isn't there
+    Process {
+        id: devLister
+        command: ["archelon-dev", "list", "--json"]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                try {
+                    const list = JSON.parse(text);
+                    root.devList = Array.isArray(list) ? list : [];
+                } catch (e) {
+                    root.devList = [];
+                }
+                if (root.open && root.scope === "dev")
+                    root.rebuild();
+            }
+        }
+    }
     Connections {
         target: ArchelonPluginHost
         function onResultsChanged() {

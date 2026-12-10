@@ -1,6 +1,25 @@
 # Extras: developer tools. Opt in with --with=dev.
+# Every Arch-repo package of the Developer menu (packages/dev-menu.toml; tests/dev.sh
+# checks they agree). The menu's AUR apps (VS Code, JetBrains Toolbox, .NET SDK 11,
+# Bruno), Node.js through mise, Rust's toolchain and CommandSlate install from Beacon:
+# type "dev ".
+
+# Editors
+zed
+
+# Runtimes
+mise                   # Node.js LTS: archelon-dev install node
+python
+uv
+go
+rustup                 # the stable toolchain: archelon-dev install rust
+
+# Containers
 docker
 docker-compose
 docker-buildx
-lazydocker
-mise
+lazydocker             # not in the menu: Docker's TUI
+
+# Dev apps
+dbeaver
+glab

@@ -1,0 +1,139 @@
+# The Developer menu: apps and toolchains Beacon installs in one click ("dev " in
+# Beacon, or archelon-dev). Read by system/usr/local/bin/archelon-dev, which also
+# says what each is: a section per app, in the order they're shown.
+#
+#   name, group, summary, icon   what Beacon shows (icon: a Material Symbols name)
+#   recommended                  in "Install all recommended" (archelon-dev install --recommended)
+#   pacman                       packages from the Arch repos, space-separated
+#   aur                          a package (base) built from the AUR (no AUR helper: cloned,
+#                                its sources checked against aur_sources, built with makepkg)
+#   aur_packages                 what that build installs, when it isn't just `aur` (a split
+#                                package): installed when all are, and what remove takes away
+#   aur_sources                  the only hosts the AUR package may download from
+#   recipe                       archelon-dev's own steps after the packages (node, rust,
+#                                docker, vscode, commandslate); it also says when it's installed
+#
+# packages/extras-dev.txt (install.sh --with=dev) holds every pacman package here; tests/dev.sh
+# checks the two agree.
+
+[vscode]
+name = "Visual Studio Code"
+group = "Editors"
+summary = "Microsoft's editor, coloured by your Archelon theme"
+icon = "code"
+recommended = true
+aur = "visual-studio-code-bin"
+aur_sources = "update.code.visualstudio.com"
+recipe = "vscode"
+
+[zed]
+name = "Zed"
+group = "Editors"
+summary = "A fast editor with built-in agents and collaboration"
+icon = "edit_note"
+recommended = true
+pacman = "zed"
+
+[jetbrains-toolbox]
+name = "JetBrains Toolbox"
+group = "Editors"
+summary = "Installs and updates IntelliJ IDEA, Rider, PyCharm, GoLand and the rest"
+icon = "construction"
+recommended = true
+aur = "jetbrains-toolbox"
+aur_sources = "download.jetbrains.com download-cdn.jetbrains.com"
+
+[node]
+name = "Node.js (LTS)"
+group = "Runtimes"
+summary = "The latest LTS through mise, with npm and corepack (pnpm, yarn)"
+icon = "javascript"
+recommended = true
+pacman = "mise"
+recipe = "node"
+
+[python]
+name = "Python + uv"
+group = "Runtimes"
+summary = "Python, and uv for projects, versions and tools"
+icon = "terminal"
+recommended = true
+pacman = "python uv"
+
+[go]
+name = "Go"
+group = "Runtimes"
+summary = "The Go toolchain"
+icon = "speed"
+recommended = true
+pacman = "go"
+
+[rust]
+name = "Rust"
+group = "Runtimes"
+summary = "rustup and the stable toolchain (cargo, rustc, clippy, rustfmt)"
+icon = "settings_suggest"
+recommended = true
+pacman = "rustup"
+recipe = "rust"
+
+# Arch's dotnet-sdk is still .NET 10: 11 comes from Microsoft's build, through the AUR.
+[dotnet]
+name = ".NET SDK 11"
+group = "Runtimes"
+summary = "The .NET SDK: C#, F#, ASP.NET Core"
+icon = "data_object"
+recommended = true
+aur = "dotnet-core-bin"
+aur_packages = "dotnet-sdk-bin dotnet-runtime-bin aspnet-runtime-bin dotnet-host-bin dotnet-targeting-pack-bin aspnet-targeting-pack-bin"
+aur_sources = "builds.dotnet.microsoft.com raw.githubusercontent.com"
+
+[docker]
+name = "Docker"
+group = "Containers"
+summary = "Docker Engine with Compose and Buildx; asks for your password (archelon-docker-sudoless)"
+icon = "deployed_code"
+recommended = true
+pacman = "docker docker-compose docker-buildx"
+recipe = "docker"
+
+[commandslate]
+name = "CommandSlate"
+group = "Dev apps"
+summary = "Agent threads across your repos, side by side"
+icon = "dashboard"
+recommended = true
+recipe = "commandslate"
+
+[bruno]
+name = "Bruno"
+group = "Dev apps"
+summary = "An API client that keeps collections in your repo"
+icon = "api"
+recommended = true
+aur = "bruno-bin"
+aur_sources = "github.com raw.githubusercontent.com"
+
+[dbeaver]
+name = "DBeaver"
+group = "Dev apps"
+summary = "A database client for Postgres, MySQL, SQLite and more"
+icon = "database"
+recommended = true
+pacman = "dbeaver"
+
+[glab]
+name = "GitLab CLI"
+group = "Dev apps"
+summary = "glab: merge requests, issues and pipelines from the terminal"
+icon = "merge"
+recommended = true
+pacman = "glab"
+
+[gh]
+name = "GitHub CLI"
+group = "Dev apps"
+summary = "gh: pull requests, issues and Actions from the terminal"
+icon = "commit"
+recommended = true
+pacman = "github-cli"

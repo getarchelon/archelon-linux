@@ -583,14 +583,16 @@ var SCOPES = {
     files: { key: "files", name: "Files", icon: "folder", hint: "Search files and folders" },
     settings: { key: "settings", name: "Settings", icon: "settings", hint: "Search settings" },
     windows: { key: "windows", name: "Windows", icon: "select_window", hint: "Search open windows" },
-    plugins: { key: "plugins", name: "Plugins", icon: "extension", hint: "Search your plugins, or make one" }
+    plugins: { key: "plugins", name: "Plugins", icon: "extension", hint: "Search your plugins, or make one" },
+    dev: { key: "dev", name: "Developer", icon: "code", hint: "Search developer apps to install" }
 };
 var SCOPE_WORDS = {
     apps: "apps", app: "apps", applications: "apps", programs: "apps", installed: "apps",
     files: "files", file: "files", folders: "files", documents: "files",
     settings: "settings", setting: "settings", preferences: "settings",
     windows: "windows", window: "windows", open: "windows",
-    plugins: "plugins", plugin: "plugins", extensions: "plugins", addons: "plugins"
+    plugins: "plugins", plugin: "plugins", extensions: "plugins", addons: "plugins",
+    dev: "dev", developer: "dev"
 };
 
 // "apps " / "apps:" / "settings wifi" at the start: {scope, rest}; else null.
@@ -611,6 +613,77 @@ function scopeSuggest(text) {
         if (w.length >= q.length && w.indexOf(q) === 0 && w !== "open")
             return SCOPE_WORDS[w];
     return "";
+}
+
+// ---- the Developer menu (archelon-dev list --json) ------------------------------------
+// [{id, name, group, summary, icon, recommended, state: installed|missing|unavailable, why}]
+// Installing runs archelon-dev in a terminal, so you see it work (and type your password).
+function devInstall(title, args) {
+    return pluginTerminal(title, ["archelon-dev", "install"].concat(args));
+}
+
+// The way in from the ordinary search: "Developer" (and the apps it offers, by name).
+function devEntry() {
+    return { id: "developer", title: "Developer", subtitle: "Install editors, runtimes, Docker and dev apps in one click",
+             icon: "code", tag: "menu", hint: "↵ ›", kind: "scope", scope: "dev", boost: 60,
+             keywords: ["developer", "development", "programming", "install", "sdk", "toolchain", "ide",
+                        "vs code", "visual studio code", "zed", "jetbrains", "node", "python", "go", "golang",
+                        "rust", "dotnet", ".net", "docker", "bruno", "dbeaver", "glab", "gitlab", "gh", "github cli",
+                        "commandslate"] };
+}
+
+// The page: "Install all recommended", then each app under its group. list: null while
+// archelon-dev hasn't answered yet.
+function devRows(list, q) {
+    const out = [];
+    if (list === null || list === undefined) {
+        out.push({ type: "header", title: "Install" });
+        out.push({ type: "item", title: "Looking at what's installed…", icon: "hourglass_empty", tag: "", hint: "", kind: "none", subtitle: "" });
+        return out;
+    }
+    if (!list.length) {
+        out.push({ type: "header", title: "Install" });
+        out.push({ type: "item", title: "The Developer menu isn't installed", icon: "error", tag: "", hint: "", kind: "none",
+                   subtitle: "Update Archelon to get archelon-dev" });
+        return out;
+    }
+    if (!q) {
+        const todo = list.filter(a => a.recommended && a.state === "missing");
+        out.push({ type: "header", title: "Recommended" });
+        out.push(todo.length
+            ? { type: "item", title: "Install all recommended", icon: "download_for_offline", tag: String(todo.length),
+                subtitle: todo.map(a => a.name).join(", "), hint: "↵ install", kind: "action", id: "dev-recommended",
+                run: devInstall("Install recommended", ["--recommended"]) }
+            : { type: "item", title: "Install all recommended", icon: "check_circle", tag: "", hint: "", kind: "none",
+                subtitle: "Everything recommended is installed" });
+    }
+    const shown = list.filter(a => !q || best(q, a.name, [a.summary || "", a.id, a.group || ""]) > 0);
+    const groups = [];
+    for (const a of shown)
+        if (groups.indexOf(a.group) < 0)
+            groups.push(a.group);
+    for (const g of groups) {
+        const apps = shown.filter(a => a.group === g);
+        out.push({ type: "header", title: g + " · " + apps.length });
+        for (const a of apps) {
+            const row = { type: "item", title: a.name, subtitle: a.summary || "", icon: a.icon || "download",
+                          id: "dev-" + a.id, devId: a.id };
+            if (a.state === "installed")
+                Object.assign(row, { tag: "installed", hint: "↵ twice: reinstall", kind: "action", confirm: true,
+                                     confirmText: "Installed · press ↵ again to reinstall",
+                                     run: devInstall("Reinstall " + a.name, ["--reinstall", a.id]) });
+            else if (a.state === "unavailable")
+                Object.assign(row, { tag: "not yet", hint: "", kind: "none", subtitle: a.why || "Not available yet" });
+            else
+                Object.assign(row, { tag: "install", hint: "↵ install", kind: "action",
+                                     run: devInstall("Install " + a.name, [a.id]) });
+            out.push(row);
+        }
+    }
+    if (!shown.length)
+        out.push({ type: "item", title: "Nothing matches", icon: "search_off", tag: "", hint: "", kind: "none",
+                   subtitle: "archelon-dev list shows everything it installs" });
+    return out;
 }
 
 // ---- plugins (archelon-plugin's index.json: {entries, plugins, catalog}) ---------------
