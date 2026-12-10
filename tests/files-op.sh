@@ -361,25 +361,29 @@ echo "== thumbnails"
 reset; mkdir -p "$TMP/bin"; printf '%%PDF-1.4 not really\n' >"$S/doc.pdf"
 thumbs() { find "$XDG_CACHE_HOME/thumbnails" -type f 2>/dev/null | sort | tr '\n' ' '; }
 stub() { printf '#!/bin/sh\n%s\n' "$1" >"$TMP/bin/pdftoppm"; chmod +x "$TMP/bin/pdftoppm"; }
-# pdftoppm ... PATH PREFIX writes PREFIX.png
+# pdftoppm ... PATH PREFIX writes PREFIX.png. A stub's body is the stand-in script itself,
+# so its $a and $p are meant to reach it unexpanded (SC2016).
+# shellcheck disable=SC2016
 stub 'for a; do p=$a; done; printf "\\211PNG half" >"$p.png"; exit 1'
 out=$(PATH=$TMP/bin:$PATH "$op" thumb 128 "$S/doc.pdf")
 expect "a helper that fails: no thumbnail, no temp file" "$(result results <<<"$out") $(thumbs)" "[] "
 stub 'sleep 30'
 start=$(date +%s); out=$(PATH=$TMP/bin:$PATH FILES_OP_THUMB_TIMEOUT=1 "$op" thumb 128 "$S/doc.pdf"); took=$(( $(date +%s) - start ))
 expect "one that hangs is stopped at the timeout" "$(result results <<<"$out") $(thumbs) $((took < 10))" "[]  1"
+# shellcheck disable=SC2016
 stub 'for a; do p=$a; done; printf "not a png" >"$p.png"; exit 0'
 out=$(PATH=$TMP/bin:$PATH "$op" thumb 128 "$S/doc.pdf")
 expect "output that isn't a PNG isn't kept" "$(result results <<<"$out") $(thumbs)" "[] "
+# shellcheck disable=SC2016
 stub 'for a; do p=$a; done; printf "\\211PNG\\r\\n\\032\\nrest" >"$p.png"'
 out=$(PATH=$TMP/bin:$PATH "$op" thumb 128 "$S/doc.pdf")
 expect "a good one is" "$(result results <<<"$out" | grep -c thumbnail) $(thumbs | wc -w | tr -d ' ')" "1 1"
-cache=$(dirname "$(thumbs | awk '{print $1}')"); rm -f "$cache"/*; chmod 555 "$cache"
+cache=$(dirname "$(thumbs | awk '{print $1}')"); rm -f "${cache:?}"/*; chmod 555 "$cache"
 printf '%%PDF-1.4 two\n' >"$S/two.pdf"
 out=$(PATH=$TMP/bin:$PATH "$op" thumb 128 "$S/doc.pdf" "$S/two.pdf" 2>&1)
 expect "a thumbnail cache it can't write: no thumbnails, but still an answer (no traceback)" "$(result results <<<"$out") $(grep -c Traceback <<<"$out")" "[] 0"
 chmod 755 "$cache"
-rm -rf "$TMP/bin"
+rm -rf "${TMP:?}/bin"
 
 echo "== watch"
 if [[ $(uname) == Linux ]]; then
