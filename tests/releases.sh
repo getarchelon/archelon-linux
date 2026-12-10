@@ -164,10 +164,11 @@ status_field() { ARCHELON_DIR=$I "$I/system/usr/local/bin/archelon-update" --sta
 release 9.6.0 k3
 echo v9.6.0 > "$TMP/cut-tag"; touch "$TMP/cut-fetch"
 PATH=$TMP/gitwrap:$PATH update "$I"; st=$?
-expect "killed mid-fetch: stays, its lock left behind" "$st $(at "$I") $(ls "$I"/.git/refs/tags/*.lock 2>/dev/null | wc -l | tr -d ' ')" "137 9.5.0 v9.5.0 1"
+tag_locks() { find "$I/.git/refs/tags" -maxdepth 1 -name '*.lock' 2>/dev/null | wc -l | tr -d ' '; }
+expect "killed mid-fetch: stays, its lock left behind" "$st $(at "$I") $(tag_locks)" "137 9.5.0 v9.5.0 1"
 expect "--status: unfinished" "$(status_field unfinished)" True
 update "$I"; st=$?
-expect "the next run clears the lock and moves" "$st $(at "$I") $(ls "$I"/.git/refs/tags/*.lock 2>/dev/null | wc -l | tr -d ' ')" "0 9.6.0 v9.6.0 0"
+expect "the next run clears the lock and moves" "$st $(at "$I") $(tag_locks)" "0 9.6.0 v9.6.0 0"
 expect "--status: finished" "$(status_field unfinished)" False
 
 echo '# mine' >> "$I/install.sh"          # a change of yours, in a file the release doesn't touch

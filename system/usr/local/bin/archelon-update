@@ -244,8 +244,9 @@ backup_config() {   # backup_config WHY  -> prints the archive's name
   [[ -e $BACKUPS/$name.tar.gz ]] && name+=-2   # two in the same second (a restore, then its undo)
   tmp=$(mktemp "$BACKUPS/.new.XXXXXX")
   # Links into a checkout (distro-dev) stay links; the files behind them aren't copied.
-  tar -C "$cfg" -czf "$tmp" "${dirs[@]}" 2>>"$LOG" && mv -f "$tmp" "$BACKUPS/$name.tar.gz" \
-    || { rm -f "$tmp"; return 1; }
+  if ! { tar -C "$cfg" -czf "$tmp" "${dirs[@]}" 2>>"$LOG" && mv -f "$tmp" "$BACKUPS/$name.tar.gz"; }; then
+    rm -f "$tmp"; return 1
+  fi
   find "$BACKUPS" -maxdepth 1 -name '.new.*' -mmin +60 -delete 2>/dev/null || true
   # The newest five (names start with the time, so they sort).
   find "$BACKUPS" -maxdepth 1 -name '*.tar.gz' -printf '%f\n' | LC_ALL=C sort -r | tail -n +6 \
