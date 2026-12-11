@@ -446,6 +446,16 @@ local function bars_loaded()
   return (read("/proc/self/maps") or ""):find("/archelon/titlebars/", 1, true) ~= nil
 end
 
+-- Which archelon-titlebars build this Hyprland has loaded (hyprbars-<build>.so mapped
+-- into it), or nil.
+function M.loaded_build()
+  local best
+  for n in (read("/proc/self/maps") or ""):gmatch("/archelon/titlebars/[^/\n]+/hyprbars%-(%d+)%.so") do
+    best = math.max(best or 0, tonumber(n))
+  end
+  return best
+end
+
 -- The theme's colours (what archelon-theme writes), for the bar.
 local function palette()
   local c = { bar = "1d2024", text = "e1e2e8", quiet = "c1c7ce", accent = "94cdf7", danger = "ffb4ab" }
@@ -499,11 +509,16 @@ local function style_bars()
   if hl.plugin.hyprbars and hl.plugin.hyprbars.snap then
     pcall(hl.config, { plugin = { hyprbars = { snap_color = "rgba(" .. c.accent .. "33)" } } })
   end
-  -- The buttons' hover (a build from archelon-titlebars 8 on).
-  pcall(hl.config, { plugin = { hyprbars = {
-    button_hover_color = "rgba(" .. c.text .. "24)",
-    close_hover_color = "rgb(e5484d)",
-  } } })
+  -- The buttons' hover (a build from archelon-titlebars 8 on). An update can reach a
+  -- session still running an older build, which can't be unloaded and doesn't know these
+  -- keys: Hyprland reports each as an error (pcall doesn't catch that), so they wait for
+  -- the next login, when the new build loads.
+  if (M.loaded_build() or 0) >= 8 then
+    pcall(hl.config, { plugin = { hyprbars = {
+      button_hover_color = "rgba(" .. c.text .. "24)",
+      close_hover_color = "rgb(e5484d)",
+    } } })
+  end
   if not buttons_added and hl.plugin.hyprbars and hl.plugin.hyprbars.add_button then
     buttons_added = true
     local function button(icon, action)

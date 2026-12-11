@@ -1433,6 +1433,36 @@ mig 1700000700-edit2 'true'
 update
 expect "the newest five kept" "$(ls "$BK" | wc -l | tr -d ' ') $(ls "$BK" | grep -c '^2000')" "5 1"
 
+echo "== 1796989409-hover-needs-build-8"
+W=1796989409-hover-needs-build-8
+PREV_MIG=$MIGRATIONS_DIR; export MIGRATIONS_DIR=$ARCHELON_ROOT/migrations
+CL=$XDG_CONFIG_HOME/hypr/user/classic.lua
+mkdir -p "${CL%/*}"
+git -C "$ARCHELON_ROOT" show v0.14.1:config/hypr/user/classic.lua > "$CL" 2>/dev/null || cp "$ARCHELON_ROOT/config/hypr/user/classic.lua" "$CL"
+# The classic.lua the hover keys came in with: set whatever build is loaded.
+python3 - "$CL" <<'PY'
+import sys
+p = sys.argv[1]; s = open(p).read()
+i = s.index("function M.loaded_build()") if "function M.loaded_build()" in s else -1
+if i >= 0:   # the repo's own copy (no v0.14.1 tag here): make it the old one
+    s = s.replace("  if (M.loaded_build() or 0) >= 8 then", "  if true then")
+    a = s.index("-- Which archelon-titlebars build"); b = s.index("-- The theme's colours")
+    s = s[:a] + s[b:]
+    s = s.replace("  if true then\n    pcall(hl.config, { plugin = { hyprbars = {\n      button_hover_color = \"rgba(\" .. c.text .. \"24)\",\n      close_hover_color = \"rgb(e5484d)\",\n    } } })\n  end\n",
+                  "  pcall(hl.config, { plugin = { hyprbars = {\n    button_hover_color = \"rgba(\" .. c.text .. \"24)\",\n    close_hover_color = \"rgb(e5484d)\",\n  } } })\n")
+open(p, "w").write(s)
+PY
+migrate
+expect "the hover keys wait for a build 8 that is loaded" \
+  "$MIGRATION_STATUS $(grep -c 'function M.loaded_build' "$CL") $(grep -c 'if (M.loaded_build() or 0) >= 8 then' "$CL")" "0 1 1"
+cp "$CL" "$TMP/classic.once"
+migrate
+expect "second run: nothing changes" "$(cmp -s "$CL" "$TMP/classic.once" && echo same)" "same"
+printf -- '-- mine\nbutton_hover_color = 1\n' > "$CL"
+migrate
+expect "a classic.lua without those lines: left alone" "$MIGRATION_STATUS $(head -1 "$CL")" "0 -- mine"
+rm -f "$CL" "$TMP/classic.once"; export MIGRATIONS_DIR=$PREV_MIG
+
 echo "== every repo migration is safe to run twice"
 # Each on a home set up like the installer's (the repo's config/), with root steps only
 # logged and the desktop's commands stubbed: the second run must succeed and change nothing.
