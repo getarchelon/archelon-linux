@@ -1,6 +1,7 @@
 # shellcheck shell=bash
-# AI command-line tools that Arch doesn't package, installed from their vendors into
-# your home (no root). They download in the background while pacman installs the system.
+# AI command-line tools that Arch doesn't package, and CommandSlate, installed from their
+# vendors into your home (no root). They download in the background while pacman installs
+# the system.
 # Codex comes from the Arch repos instead (packages/apps.txt), except on ARM.
 
 USER_APP_LOG_DIR=${XDG_CACHE_HOME:-$HOME/.cache}/archelon
@@ -38,9 +39,21 @@ app_codex() {
   echo "installed $("$HOME/.local/bin/codex" --version 2>/dev/null | head -1)"
 }
 
+# CommandSlate, the agentic workspace (x86_64 only: it has no ARM build for Linux), with
+# the agents above wired in and Archelon's theme (archelon-commandslate configure).
+# Offline (the USB stick) it is left for later: the marker has archelon-session install it
+# at the first login that is online.
+app_commandslate() {
+  local cs=$ARCHELON_ROOT/system/usr/local/bin/archelon-commandslate
+  local pending=${XDG_STATE_HOME:-$HOME/.local/state}/archelon/commandslate-pending
+  "$cs" install --if-online
+  mkdir -p "${pending%/*}"
+  if grep -q '^CommandSlate ' <<<"$("$cs" status)"; then rm -f "$pending"; else touch "$pending"; fi
+}
+
 user_app_list() {
   USER_APPS=(claude grok antigravity_cli)
-  if is_arm; then USER_APPS+=(codex); fi
+  if is_arm; then USER_APPS+=(codex); else USER_APPS+=(commandslate); fi
 }
 
 start_user_apps() {
@@ -58,7 +71,7 @@ start_user_apps() {
     USER_APP_PIDS[$a]=$!
   done
   if is_arm; then ok "Claude Code, Grok, Antigravity and Codex downloading in the background"
-  else ok "Claude Code, Grok and Antigravity downloading in the background"; fi
+  else ok "Claude Code, Grok, Antigravity and CommandSlate downloading in the background"; fi
 }
 
 wait_user_apps() {
@@ -79,7 +92,11 @@ wait_user_apps() {
   local names=() a2
   for a2 in "${done[@]}"; do
     case $a2 in claude) names+=("Claude Code") ;; grok) names+=("Grok") ;; antigravity_cli) names+=("Antigravity") ;;
-      codex) names+=("Codex") ;; esac
+      codex) names+=("Codex") ;;
+      commandslate)
+        if grep -q skipped "$USER_APP_LOG_DIR/commandslate.log"; then info "CommandSlate: installs at your first login that's online"
+        else names+=("CommandSlate"); fi ;;
+    esac
   done
   is_arm || names+=("Codex")   # x86_64: from the Arch repos
   local joined

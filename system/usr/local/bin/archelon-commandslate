@@ -1,0 +1,416 @@
+#!/usr/bin/env bash
+# archelon-commandslate: CommandSlate (https://commandslate.ai), the agentic desktop
+# workspace, installed for you and set up for Archelon.
+#
+#   archelon-commandslate install [--if-online] [--force]
+#       Download the current Linux build (the AppImage named by the stable feed's
+#       latest-linux.yml), check it against the feed's SHA-512, and install it into your
+#       home with a launcher entry (Beacon lists it) and a `commandslate` command. Then
+#       runs configure. Already installed: nothing to do (the app updates itself), unless
+#       --force. --if-online: offline, or on a machine CommandSlate has no build for,
+#       do nothing and succeed.
+#   archelon-commandslate configure
+#       Set CommandSlate up for Archelon: the agents Archelon installs (Claude Code,
+#       Codex, Grok, Antigravity) found from the launcher too, the Archelon theme
+#       following archelon-theme's accent and light/dark mode, and ~/Developer as the
+#       workspace folder. Settings you've changed in CommandSlate are kept.
+#   archelon-commandslate theme
+#       Rewrite the Archelon theme from the shell's current colours. Archelon Shell runs
+#       this whenever the theme changes; an open CommandSlate picks it up within seconds.
+#   archelon-commandslate status
+#       What's installed, and where.
+#   archelon-commandslate remove
+#       Take away what install put in your home: the AppImage, the `commandslate`
+#       command, the launcher entry, its icons and the theme hook. Your CommandSlate data
+#       and settings (~/.local/share/commandslate) stay, for a later install. One
+#       installed some other way (a package) is left to pacman.
+set -Eeuo pipefail
+
+FEED=${ARCHELON_COMMANDSLATE_FEED:-https://updates.commandslate.ai/command-slate/desktop/stable}
+DATA_HOME=${XDG_DATA_HOME:-$HOME/.local/share}
+CONFIG_HOME=${XDG_CONFIG_HOME:-$HOME/.config}
+CACHE_HOME=${XDG_CACHE_HOME:-$HOME/.cache}
+APP_DIR=$DATA_HOME/archelon/apps
+APP=$APP_DIR/CommandSlate.AppImage
+BIN=$HOME/.local/bin/commandslate
+# The launcher's name is the app's own desktop id (its windows' app id), so the window
+# and its entry match in the Dock and the switcher.
+DESKTOP_ID=commandslate-react
+DESKTOP=$DATA_HOME/applications/$DESKTOP_ID.desktop
+ICONS=$DATA_HOME/icons/hicolor
+# CommandSlate's data root (its engine's default; COMMANDSLATE_DATA_DIR moves it).
+CS_DATA=${COMMANDSLATE_DATA_DIR:-$DATA_HOME/commandslate}
+DMS_COLORS=${ARCHELON_DMS_COLORS:-$CACHE_HOME/dms/dms-colors.json}
+THEME_ID=archelon
+PLUGIN_ID=theme-archelon
+
+say() { printf 'archelon-commandslate: %s\n' "$*"; }
+die() { printf 'archelon-commandslate: %s\n' "$*" >&2; exit 1; }
+usage() { sed -n '2,/^set -Eeuo/{/^set/d;s/^# \{0,1\}//;p}' "$0"; }
+
+# A CommandSlate installed some other way (its .deb, a package) counts as installed.
+system_install() {
+  local c
+  for c in commandslate-react /opt/CommandSlate/commandslate-react; do
+    command -v "$c" >/dev/null 2>&1 && { command -v "$c"; return 0; }
+  done
+  return 1
+}
+
+installed_version() { cat "$APP_DIR/CommandSlate.version" 2>/dev/null || echo unknown; }
+
+feed_online() { curl -fsS --max-time 10 -o /dev/null "$FEED/latest-linux.yml" 2>/dev/null; }
+
+# The AppImage's file name, SHA-512 (base64) and size from latest-linux.yml.
+read_feed() {
+  local yml=$1
+  python3 - "$yml" <<'PY'
+import re, sys
+text = open(sys.argv[1]).read()
+version = re.search(r"^version:\s*['\"]?([^'\"\s]+)", text, re.M)
+entries = re.split(r"^\s*-\s+url:\s*", text, flags=re.M)[1:]
+for e in entries:
+    url = e.split("\n", 1)[0].strip().strip("'\"")
+    if not url.endswith(".AppImage"):
+        continue
+    sha = re.search(r"^\s*sha512:\s*['\"]?([A-Za-z0-9+/=]+)", e, re.M)
+    size = re.search(r"^\s*size:\s*(\d+)", e, re.M)
+    if version and sha and size:
+        print(version.group(1), url, sha.group(1), size.group(1))
+        sys.exit(0)
+sys.exit("latest-linux.yml names no AppImage")
+PY
+}
+
+sha512_b64() {
+  python3 - "$1" <<'PY'
+import base64, hashlib, sys
+h = hashlib.sha512()
+with open(sys.argv[1], "rb") as f:
+    for chunk in iter(lambda: f.read(1 << 20), b""):
+        h.update(chunk)
+print(base64.b64encode(h.digest()).decode())
+PY
+}
+
+# The `commandslate` command and the launcher entry. The AppImage runs through FUSE; on a
+# machine without fusermount it unpacks itself to a temporary folder instead.
+write_launcher() {
+  mkdir -p "${BIN%/*}" "${DESKTOP%/*}"
+  cat > "$BIN.archelon-new" <<EOF
+#!/bin/sh
+# CommandSlate (archelon-commandslate install). The agents Archelon installs live in
+# ~/.local/bin and ~/.grok/bin: on PATH for it, however it was started.
+PATH="\$HOME/.local/bin:\$HOME/.grok/bin:\$PATH"
+export PATH
+if ! command -v fusermount3 >/dev/null 2>&1 && ! command -v fusermount >/dev/null 2>&1; then
+  APPIMAGE_EXTRACT_AND_RUN=1
+  export APPIMAGE_EXTRACT_AND_RUN
+fi
+exec "$APP" "\$@"
+EOF
+  chmod 755 "$BIN.archelon-new" && mv -f "$BIN.archelon-new" "$BIN"
+  cat > "$DESKTOP.archelon-new" <<EOF
+[Desktop Entry]
+Type=Application
+Name=CommandSlate
+GenericName=Agentic workspace
+Comment=Threads, agents, terminals and git in one place
+Exec=$BIN %U
+Icon=$DESKTOP_ID
+Terminal=false
+Categories=Development;
+Keywords=agents;claude;codex;grok;antigravity;ai;git;terminal;
+StartupWMClass=$DESKTOP_ID
+EOF
+  mv -f "$DESKTOP.archelon-new" "$DESKTOP"
+  command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database -q "${DESKTOP%/*}" 2>/dev/null || true
+}
+
+# The app's icon, taken out of the AppImage (no FUSE needed to extract).
+install_icon() {
+  local tmp f size
+  tmp=$(mktemp -d)
+  ( cd "$tmp" && "$APP" --appimage-extract 'usr/share/icons/*' >/dev/null 2>&1 \
+      && "$APP" --appimage-extract '*.png' >/dev/null 2>&1 ) || true
+  while IFS= read -r -d '' f; do
+    size=$(basename "$(dirname "$(dirname "$f")")")
+    [[ $size =~ ^[0-9]+x[0-9]+$ ]] || continue
+    install -Dm644 "$f" "$ICONS/$size/apps/$DESKTOP_ID.png"
+  done < <(find "$tmp/squashfs-root/usr/share/icons" -name '*.png' -print0 2>/dev/null)
+  if [[ ! -e $ICONS/512x512/apps/$DESKTOP_ID.png ]]; then
+    f=$(find "$tmp/squashfs-root" -maxdepth 1 -name '*.png' -print -quit 2>/dev/null || true)
+    [[ -n $f ]] && install -Dm644 "$(readlink -f "$f")" "$ICONS/512x512/apps/$DESKTOP_ID.png"
+  fi
+  rm -rf "$tmp"
+  command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -q -t -f "$ICONS" 2>/dev/null || true
+}
+
+cmd_install() {
+  local if_online=0 force=0
+  while (($#)); do
+    case $1 in
+      --if-online) if_online=1 ;;
+      --force) force=1 ;;
+      *) die "install: unknown option $1" ;;
+    esac
+    shift
+  done
+  # Without a build for this machine there's nothing to install; --if-online calls (the
+  # installer, the first login) take that as done.
+  if [[ $(uname -s) != Linux || $(uname -m) != x86_64 ]]; then
+    ((if_online)) && { say "no CommandSlate build for $(uname -m); skipped"; return 0; }
+    die "CommandSlate publishes Linux builds for x86_64 only (this is $(uname -m))"
+  fi
+  if ((force == 0)); then
+    if [[ -x $APP ]]; then
+      [[ -x $BIN && -f $DESKTOP ]] || write_launcher
+      say "already installed ($(installed_version)); it updates itself"
+      return 0
+    fi
+    local other
+    if other=$(system_install); then say "already installed ($other)"; return 0; fi
+  fi
+  if ! feed_online; then
+    ((if_online)) && { say "offline; skipped (installs at a later login once online)"; return 0; }
+    die "can't reach $FEED (offline?)"
+  fi
+
+  mkdir -p "$APP_DIR"
+  local tmp version url sha size got part
+  tmp=$(mktemp -d)
+  # shellcheck disable=SC2064
+  trap "rm -rf '$tmp'" EXIT
+  curl -fsSL --max-time 30 -o "$tmp/latest-linux.yml" "$FEED/latest-linux.yml" || die "couldn't read $FEED/latest-linux.yml"
+  read -r version url sha size < <(read_feed "$tmp/latest-linux.yml") || die "couldn't read the feed"
+  [[ $url =~ ^[A-Za-z0-9._+-]+\.AppImage$ ]] || die "unexpected file name in the feed: $url"
+  say "downloading CommandSlate $version"
+  # Downloaded next to its place, checked, then renamed over it: never half a file.
+  part=$APP_DIR/.CommandSlate.AppImage.part
+  curl -fL --retry 3 --connect-timeout 15 --progress-bar -o "$part" "$FEED/$url" \
+    || { rm -f "$part"; die "download failed"; }
+  [[ $(stat -c %s "$part" 2>/dev/null || wc -c < "$part") -eq $size ]] || { rm -f "$part"; die "download is the wrong size"; }
+  got=$(sha512_b64 "$part")
+  [[ $got == "$sha" ]] || { rm -f "$part"; die "SHA-512 doesn't match the feed's; not installed"; }
+  chmod 755 "$part"
+  mv -f "$part" "$APP"
+  echo "$version" > "$APP_DIR/CommandSlate.version"
+  write_launcher
+  install_icon
+  cmd_configure >/dev/null
+  say "installed CommandSlate $version (launcher: CommandSlate; command: commandslate)"
+}
+
+# Where the agents Archelon installs are, as CommandSlate looks for them (PATH,
+# ~/.local/bin, ~/.grok/bin): it lists each one it finds when you start a thread.
+agents_found() {
+  local found=() pair name exe
+  for pair in "Claude Code:claude" "Codex:codex" "Grok:grok" "Antigravity:agy"; do
+    name=${pair%%:*} exe=${pair#*:}
+    if PATH="$HOME/.local/bin:$HOME/.grok/bin:$PATH" command -v "$exe" >/dev/null 2>&1; then found+=("$name"); fi
+  done
+  local joined
+  printf -v joined '%s, ' "${found[@]}"
+  joined=${joined%, }
+  echo "${joined:-none yet}"
+}
+
+# Archelon Shell renders this matugen template whenever the theme or mode changes, then
+# runs its post_hook: the theme is rewritten from the shell's new colours.
+write_theme_hook() {
+  local dir=$CONFIG_HOME/matugen/dms/configs tpl=$CONFIG_HOME/archelon/commandslate/theme-stamp.txt
+  mkdir -p "$dir" "${tpl%/*}" "$CACHE_HOME/archelon"
+  printf '%s\n' '{{mode}} {{colors.primary.default.hex}} {{colors.surface.default.hex}}' > "$tpl"
+  cat > "$dir/commandslate.toml.archelon-new" <<EOF
+# CommandSlate follows archelon-theme (archelon-commandslate configure wrote this).
+[templates.archelon-commandslate]
+input_path = '$tpl'
+output_path = '$CACHE_HOME/archelon/commandslate-theme.stamp'
+post_hook = 'sh -c "command -v archelon-commandslate >/dev/null 2>&1 && archelon-commandslate theme >/dev/null 2>&1 &"'
+EOF
+  mv -f "$dir/commandslate.toml.archelon-new" "$dir/commandslate.toml"
+}
+
+# The Archelon theme, as a CommandSlate look plugin (<data>/plugins/theme-archelon), from
+# the shell's current colours. With none yet (the shell hasn't run), Ocean, dark.
+cmd_theme() {
+  python3 - "$CS_DATA" "$DMS_COLORS" "$PLUGIN_ID" "$THEME_ID" <<'PY'
+import json, os, sys, tempfile
+data, colors_file, plugin_id, theme_id = sys.argv[1:5]
+
+try:
+    dms = json.load(open(colors_file))
+except (OSError, ValueError):
+    dms = {}
+mode = str(dms.get("mode", "dark")).lower()
+mode = "light" if "light" in mode else "dark"
+palette = dms.get("colors", {})
+c = palette.get(mode) or palette.get("default") or {}
+dank16 = dms.get("dank16", {})
+
+FALLBACK = {   # Ocean, dark: the theme a fresh Archelon starts on
+    "primary": "#0ea5e9", "on_primary": "#00344a", "secondary": "#b4cad6", "on_secondary": "#1f333d",
+    "tertiary": "#c5c2ea", "background": "#0f1417", "surface": "#0f1417",
+    "surface_container_lowest": "#0a0f12", "surface_container": "#1b2024", "surface_container_high": "#252b2e",
+    "on_surface": "#dee3e7", "on_surface_variant": "#c0c7cd", "outline": "#8a9297", "outline_variant": "#40484c",
+    "error": "#ffb4ab",
+}
+def col(name):
+    v = c.get(name) or FALLBACK[name]
+    return v if isinstance(v, str) and v.startswith("#") else FALLBACK[name]
+
+dark = mode == "dark"
+primary = col("primary")
+# Archelon's look: near-black panels in dark mode, the accent as a hairline and highlight.
+background = col("surface_container_lowest") if dark else col("surface")
+theme = {
+    "id": theme_id,
+    "name": "Archelon",
+    "dark": dark,
+    "basedOn": "carbon" if dark else "light",
+    "description": "Follows archelon-theme: the desktop's accent and light/dark mode.",
+    "tokens": {
+        "background": background,
+        "surface": col("surface") if dark else col("surface_container"),
+        "surfaceVariant": col("surface_container_high"),
+        "primary": primary,
+        "onPrimary": col("on_primary"),
+        "secondary": col("secondary"),
+        "onSecondary": col("on_secondary"),
+        "accent": primary,
+        "textPrimary": col("on_surface"),
+        "textSecondary": col("on_surface_variant"),
+        "textMuted": col("outline"),
+        "border": col("outline_variant"),
+        "error": col("error"),
+    },
+    "colors": {
+        "accent-solid": primary,
+        "accent-subtle": primary + "2e",
+        "selected-bg": primary + "4d",
+        "pressed": primary + "33",
+        "focus-ring": primary,
+        "text-selection": primary + "55",
+        "term-bg": background,
+        "term-fg": col("on_surface"),
+        "term-cursor": primary,
+        "term-selection": primary + "55",
+    },
+    "radius": 0.2,
+}
+for i in range(16):   # the terminal's colours, as foot's
+    v = dank16.get(f"color{i}", {})
+    v = v.get(mode) or v.get("default") if isinstance(v, dict) else None
+    if isinstance(v, str) and v.startswith("#"):
+        theme["colors"][f"term-ansi-{i}"] = v
+
+plugin = {
+    "format": "commandslate.plugin/1",
+    "id": plugin_id,
+    "name": "Archelon",
+    "version": "1.0.0",
+    "description": "Theme: Archelon's, following archelon-theme (written by archelon-commandslate).",
+    "author": "Archelon",
+    "icon": {"lucide": "palette", "material": "palette", "phosphor": "palette"},
+    "contributes": {"themes": [theme_id]},
+}
+
+def write(path, obj):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    text = json.dumps(obj, indent=2) + "\n"
+    try:
+        if open(path).read() == text:
+            return
+    except OSError:
+        pass
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".archelon-")
+    with os.fdopen(fd, "w") as f:
+        f.write(text)
+    os.replace(tmp, path)
+
+root = os.path.join(data, "plugins", plugin_id)
+write(os.path.join(root, "plugin.json"), plugin)
+write(os.path.join(root, "themes", theme_id + ".json"), theme)
+print(f"theme: Archelon, {mode}, accent {primary}")
+PY
+}
+
+# Settings CommandSlate hasn't got yet; anything already there (yours) is kept.
+settings_defaults() {
+  python3 - "$CS_DATA/settings.json" "$HOME/Developer" "custom.$THEME_ID" <<'PY'
+import json, os, sys, tempfile
+path, workspaces, theme = sys.argv[1:4]
+try:
+    d = json.load(open(path))
+except FileNotFoundError:
+    d = {}
+except ValueError:
+    sys.exit("settings.json is damaged; left alone")
+if not isinstance(d, dict):
+    sys.exit("settings.json is not an object; left alone")
+before = dict(d)
+d.setdefault("workspacesRoot", workspaces)
+d.setdefault("themeId", theme)
+if d != before:
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".settings-")
+    with os.fdopen(fd, "w") as f:
+        json.dump(d, f, indent=2)
+        f.write("\n")
+    os.replace(tmp, path)
+PY
+}
+
+cmd_configure() {
+  mkdir -p "$HOME/Developer" "$CS_DATA"
+  cmd_theme
+  write_theme_hook
+  settings_defaults || say "couldn't update CommandSlate's settings.json"
+  say "workspaces: ~/Developer · theme: Archelon (follows archelon-theme) · agents: $(agents_found)"
+}
+
+cmd_status() {
+  local other
+  if [[ -x $APP ]]; then
+    echo "CommandSlate $(installed_version): $APP"
+    echo "command: $BIN · launcher: $DESKTOP"
+  elif other=$(system_install); then
+    echo "CommandSlate (installed outside Archelon): $other"
+  else
+    echo "not installed: archelon-commandslate install"
+  fi
+  echo "data: $CS_DATA"
+  echo "agents: $(agents_found)"
+  if [[ -f $CONFIG_HOME/matugen/dms/configs/commandslate.toml ]]; then echo "theme: follows archelon-theme"
+  else echo "theme: not set up (archelon-commandslate configure)"; fi
+}
+
+cmd_remove() {
+  local f gone=0 other
+  for f in "$APP" "$APP_DIR/CommandSlate.version" "$BIN" "$DESKTOP" \
+           "$CONFIG_HOME/matugen/dms/configs/commandslate.toml" "$ICONS"/*/apps/"$DESKTOP_ID".png; do
+    [[ -e $f || -L $f ]] || continue
+    rm -f "$f" && gone=1
+  done
+  rmdir "$APP_DIR" 2>/dev/null || true
+  if ((gone)); then
+    command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database -q "${DESKTOP%/*}" 2>/dev/null || true
+    command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -q -t -f "$ICONS" 2>/dev/null || true
+    say "removed CommandSlate (your data and settings stay in $CS_DATA)"
+  elif other=$(system_install); then
+    say "installed outside Archelon ($other): remove it with its package manager"
+  else
+    say "not installed"
+  fi
+}
+
+case ${1:-} in
+  install) shift; cmd_install "$@" ;;
+  remove) cmd_remove ;;
+  configure) cmd_configure ;;
+  theme) cmd_theme ;;
+  status) cmd_status ;;
+  -h|--help|help) usage ;;
+  "") usage; exit 1 ;;
+  *) die "unknown command: $1 (see --help)" ;;
+esac

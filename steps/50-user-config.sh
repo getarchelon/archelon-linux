@@ -16,6 +16,8 @@ install_user_config() {
   [[ -d $backup ]] && info "replaced files backed up to ${backup/#$HOME/\~}"
 
   init_theme
+  # After the theme: Neovim's colours follow it (lib/neovim.sh). Only without a config of your own.
+  install_nvim_config
   init_shell_style
   init_desktop_widgets
   link_agent_guides

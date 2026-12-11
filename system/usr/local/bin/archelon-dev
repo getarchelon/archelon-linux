@@ -1,0 +1,433 @@
+#!/usr/bin/env bash
+# The Developer menu: editors, runtimes, Docker and dev apps in one go (Beacon's
+# "dev " page runs this in a terminal). What's offered is packages/dev-menu.toml.
+#
+#   archelon-dev list                 each app: id, state, recommended, group, name (tab-separated)
+#   archelon-dev list --json          the same as JSON, with summaries and icons (Beacon reads it)
+#   archelon-dev install ID...        install these (installed ones are skipped)
+#   archelon-dev install --recommended
+#                                     everything recommended that isn't installed yet
+#   archelon-dev install --reinstall ID...
+#                                     install again, even if installed
+#   archelon-dev remove ID...         remove (pacman asks first; --yes doesn't ask)
+#
+# Options: --dry-run (say what it would do, change nothing).
+# States: installed, missing, unavailable (CommandSlate, until archelon-commandslate is
+# there). Packages come from the Arch repos, or are built from the AUR with makepkg
+# (Archelon uses no AUR helper; each one's downloads are checked against the hosts the
+# catalogue allows). Root steps ask for your password: sudo in a terminal, a password
+# dialog (pkexec) otherwise.
+set -Eeuo pipefail
+
+US=$'\x1f'   # between the fields of a catalogue record
+DRY_RUN=0 YES=0
+usage() { sed -n '2,/^set -Eeuo/{/^set/d;s/^# \{0,1\}//;p}' "$0"; }
+has() { command -v "$1" >/dev/null 2>&1; }
+
+if [[ -t 1 ]]; then C_B=$'\e[1m' C_DIM=$'\e[2m' C_OK=$'\e[32m' C_ERR=$'\e[31m' C_OFF=$'\e[0m'
+else C_B="" C_DIM="" C_OK="" C_ERR="" C_OFF=""; fi
+step() { printf '\n%s==> %s%s\n' "$C_B" "$*" "$C_OFF"; }
+info() { printf '    %s\n' "$*"; }
+ok()   { printf '    %s✓%s %s\n' "$C_OK" "$C_OFF" "$*"; }
+warn() { printf '    %s!%s %s\n' "$C_ERR" "$C_OFF" "$*" >&2; }
+die()  { printf 'archelon-dev: %s\n' "$*" >&2; exit "${2:-1}"; }
+
+# ---- where things are -------------------------------------------------------------
+# The repo (for the catalogue and the docker helpers): $ARCHELON_DIR, the checkout this
+# script lives in, or the one the installer recorded. archelon-update keeps it current,
+# so its catalogue comes first; /usr/share/archelon has the copy made at install.
+find_repo() {
+  local self d
+  self=$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")
+  for d in "${ARCHELON_DIR:-}" "${self%/system/usr/local/bin/*}" \
+           "$(cat "${XDG_STATE_HOME:-$HOME/.local/state}/archelon/repo" 2>/dev/null)" \
+           "$HOME/.local/share/archelon" "$HOME/Developer/archelon-linux" "$HOME/archelon"; do
+    [[ -n $d && -f $d/install.sh && -f $d/packages/dev-menu.toml ]] && { (cd "$d" && pwd); return 0; }
+  done
+  return 1
+}
+REPO=$(find_repo || true)
+CATALOGUE=${ARCHELON_DEV_CATALOGUE:-}
+if [[ -z $CATALOGUE ]]; then
+  if [[ -n $REPO ]]; then CATALOGUE=$REPO/packages/dev-menu.toml
+  else CATALOGUE=/usr/share/archelon/dev-menu.toml; fi
+fi
+SHELL_DIR=${ARCHELON_SHELL_DIR:-/usr/share/archelon/shell}
+
+# ---- the catalogue ------------------------------------------------------------------
+# One record per app, its fields split by US:
+#   id name group summary icon recommended pacman aur aur_packages aur_sources recipe
+parse_catalogue() {
+  awk -v US="$US" '
+    function flush() {
+      if (id != "")
+        print id US f["name"] US f["group"] US f["summary"] US f["icon"] US f["recommended"] US \
+              f["pacman"] US f["aur"] US f["aur_packages"] US f["aur_sources"] US f["recipe"]
+    }
+    /^[ \t]*(#.*)?$/ { next }
+    /^\[[A-Za-z0-9_.-]+\][ \t]*$/ {
+      flush(); id = $0; sub(/^\[/, "", id); sub(/\][ \t]*$/, "", id)
+      split("", f); next
+    }
+    match($0, /^[ \t]*[A-Za-z_]+[ \t]*=[ \t]*/) {
+      key = substr($0, 1, RLENGTH); gsub(/[ \t=]/, "", key)
+      val = substr($0, RLENGTH + 1)
+      if (val ~ /^"/) { sub(/^"/, "", val); sub(/"[ \t]*(#.*)?$/, "", val) }
+      else sub(/[ \t]*(#.*)?$/, "", val)
+      f[key] = val; next
+    }
+    { printf "archelon-dev: %s:%d: can'\''t read: %s\n", FILENAME, NR, $0 > "/dev/stderr"; bad = 1 }
+    END { flush(); exit bad }' "$CATALOGUE"
+}
+[[ -r $CATALOGUE ]] || die "no catalogue at $CATALOGUE (set ARCHELON_DEV_CATALOGUE)"
+CAT=$(parse_catalogue) || die "the catalogue ($CATALOGUE) has lines it can't read"
+ALL_IDS=$(cut -d"$US" -f1 <<<"$CAT" | tr '\n' ' ')
+
+# Load one app's fields: ID NAME GROUP SUMMARY ICON REC PACMAN AUR AUR_PACKAGES AUR_SOURCES
+# RECIPE (AUR_PACKAGES defaults to AUR).
+load() {
+  local line
+  line=$(awk -F"$US" -v id="$1" '$1 == id' <<<"$CAT")
+  [[ -n $line ]] || return 1
+  IFS=$US read -r ID NAME GROUP SUMMARY ICON REC PACMAN AUR AUR_PACKAGES AUR_SOURCES RECIPE <<<"$line"
+  [[ -n $AUR_PACKAGES ]] || AUR_PACKAGES=$AUR
+}
+known() { [[ " $ALL_IDS " == *" $1 "* ]]; }
+
+# ---- state ----------------------------------------------------------------------------
+pkg_installed() { has pacman && pacman -Q "$@" >/dev/null 2>&1; }
+in_home() { (cd "$HOME" && "$@"); }
+
+# Done, past the packages? (A recipe without a check is done when its packages are.)
+recipe_done() {
+  case $1 in
+    node) has mise && in_home mise which node >/dev/null 2>&1 ;;
+    rust) has rustup && grep -q '^stable' <<<"$(rustup toolchain list 2>/dev/null)" ;;
+    commandslate)
+      # archelon-commandslate install: an AppImage, ~/.local/bin/commandslate and
+      # commandslate-react.desktop in your home (~/.local/bin needn't be on PATH here);
+      # or a package (commandslate-react).
+      local f data=${XDG_DATA_HOME:-$HOME/.local/share}
+      has commandslate-react && return 0
+      for f in "$data/archelon/apps/CommandSlate.AppImage" "$HOME/.local/bin/commandslate" \
+               /usr/share/applications/*ommand?late*.desktop "$data"/applications/*ommand?late*.desktop; do
+        [[ -e $f ]] && return 0
+      done
+      return 1 ;;
+    *) return 0 ;;
+  esac
+}
+
+# installed | missing | unavailable (for the app load put in the fields)
+state() {
+  if [[ $RECIPE = commandslate ]] && ! has archelon-commandslate; then echo unavailable; return; fi
+  local p
+  for p in $PACMAN $AUR_PACKAGES; do
+    pkg_installed "$p" || { echo missing; return; }
+  done
+  if [[ -n $RECIPE ]] && ! recipe_done "$RECIPE"; then echo missing; return; fi
+  echo installed
+}
+why_unavailable() {
+  [[ $RECIPE = commandslate ]] && echo "Not available yet: archelon-commandslate isn't installed (run Update Archelon)"
+  return 0
+}
+
+json_str() {   # a JSON string
+  local s=$1
+  s=${s//\\/\\\\}; s=${s//\"/\\\"}; s=${s//$'\t'/\\t}; s=${s//$'\n'/\\n}
+  printf '"%s"' "$s"
+}
+
+cmd_list() {
+  local json=0 id st first=1
+  [[ ${1:-} = --json ]] && json=1
+  ((json)) && printf '['
+  for id in $ALL_IDS; do
+    load "$id"
+    st=$(state)
+    if ((json)); then
+      ((first)) || printf ','
+      first=0
+      printf '\n {"id":%s,"name":%s,"group":%s,"summary":%s,"icon":%s,"recommended":%s,"state":%s,"why":%s}' \
+        "$(json_str "$ID")" "$(json_str "$NAME")" "$(json_str "$GROUP")" "$(json_str "$SUMMARY")" \
+        "$(json_str "${ICON:-download}")" "$([[ $REC = true ]] && echo true || echo false)" \
+        "$(json_str "$st")" "$(json_str "$(why_unavailable)")"
+    else
+      printf '%s\t%s\t%s\t%s\t%s\n' "$ID" "$st" "$([[ $REC = true ]] && echo recommended || echo -)" "$GROUP" "$NAME"
+    fi
+  done
+  ((json)) && printf '\n]\n'
+  return 0
+}
+
+# ---- doing it -------------------------------------------------------------------------
+# Root: sudo when there's a terminal to type the password into, else a polkit dialog
+# (ARCHELON_SUDO overrides, as in archelon-update).
+root() {
+  if ((DRY_RUN)); then info "${C_DIM}[dry-run] (root) $*${C_OFF}"; return 0; fi
+  if ((EUID == 0)); then "$@"
+  elif [[ -n ${ARCHELON_SUDO:-} ]]; then "$ARCHELON_SUDO" "$@"
+  elif [[ -t 0 ]] && has sudo; then sudo "$@"
+  elif has pkexec; then pkexec "$@"
+  else sudo "$@"; fi
+}
+x() {   # as you
+  if ((DRY_RUN)); then info "${C_DIM}[dry-run] ${*#in_home }${C_OFF}"; return 0; fi
+  "$@"
+}
+
+# Build one AUR package: clone, check where its downloads come from, makepkg, pacman -U.
+# Not makepkg -s/-i: they run `sudo -k pacman`, which forgets a password just typed, so
+# its dependencies and the finished package go through root().
+build_aur() {   # build_aur PKG "ALLOWED HOSTS"
+  local tmp st=0
+  if ((DRY_RUN)); then
+    info "${C_DIM}[dry-run] git clone https://aur.archlinux.org/$1.git; downloads only from: $2${C_OFF}"
+    info "${C_DIM}[dry-run] makepkg, then (root) pacman -U the package${C_OFF}"
+    return 0
+  fi
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/archelon-dev.XXXXXX")
+  build_aur_in "$tmp/$1" "$1" "$2" || st=$?
+  rm -rf "$tmp"
+  return "$st"
+}
+build_aur_in() {   # build_aur_in DIR PKG "ALLOWED HOSTS"
+  local dir=$1 pkg=$2 hosts=$3 srcinfo url host bad="" deps pkgs="" p arch
+  arch=$(uname -m)
+  git clone -q --depth 1 "https://aur.archlinux.org/$pkg.git" "$dir" || { warn "couldn't download $pkg from the AUR"; return 1; }
+  [[ -f $dir/PKGBUILD ]] || { warn "$pkg: the AUR has no such package"; return 1; }
+  srcinfo=$(cd "$dir" && makepkg --printsrcinfo) || { warn "$pkg: couldn't read its PKGBUILD"; return 1; }
+  # Every remote download (any architecture) over https from a host the catalogue names.
+  while read -r url; do
+    url=${url#*::}
+    [[ $url =~ ^[a-z+]+:// ]] || continue
+    host=${url#*://}; host=${host%%/*}
+    if [[ $url != https://* || " $hosts " != *" $host "* ]]; then bad+=" $url"; fi
+  done < <(awk '$1 ~ /^source(_[a-z0-9_]+)?$/ {print $3}' <<<"$srcinfo")
+  [[ -z $bad ]] || { warn "$pkg downloads from somewhere unexpected:$bad (not built)"; return 1; }
+  # ...and each is checked against a checksum.
+  if grep -qE '^[[:space:]]*[a-z0-9]+sums(_[a-z0-9_]+)? = SKIP$' <<<"$srcinfo"; then
+    warn "$pkg skips a checksum (not built)"; return 1
+  fi
+  # What it needs that isn't there yet (pacman -T knows virtual packages and versions:
+  # org.freedesktop.secrets is the keyring already installed). Not what the build makes
+  # itself: a split package's parts need each other (.NET's SDK needs its runtime).
+  deps=$(awk -v a="$arch" '
+    $1 == "pkgname" || $1 == "provides" { v = $3; sub(/[<>=].*/, "", v); own[v] = 1 }
+    $1 ~ "^(make|check)?depends(_" a ")?$" { d = $3; n = d; sub(/[<>=].*/, "", n); want[++k] = d; name[k] = n }
+    END { for (i = 1; i <= k; i++) if (!(name[i] in own)) print want[i] }' <<<"$srcinfo" | sort -u | tr '\n' ' ')
+  # shellcheck disable=SC2086  # a list of names
+  deps=$([[ -n ${deps// /} ]] && pacman -T $deps | sed 's/[<>=].*//' | tr '\n' ' ' || true)
+  if [[ -n ${deps// /} ]]; then
+    # shellcheck disable=SC2086  # a list of names
+    root pacman -S --needed --noconfirm --asdeps $deps || { warn "$pkg: couldn't install what it needs to build"; return 1; }
+  fi
+  (cd "$dir" && makepkg --noconfirm) || { warn "$pkg: the build failed"; return 1; }
+  for p in $(cd "$dir" && makepkg --packagelist); do [[ -f $p ]] && pkgs+=" $p"; done
+  [[ -n $pkgs ]] || { warn "$pkg: the build made no package"; return 1; }
+  # shellcheck disable=SC2086  # paths without spaces (mktemp's)
+  root pacman -U --noconfirm $pkgs
+}
+
+# A file from the repo to /usr/local/bin, unless it's there already.
+install_helper() {   # install_helper NAME
+  local name=$1
+  [[ -x /usr/local/bin/$name ]] && return 0
+  [[ -n $REPO && -f $REPO/system/usr/local/bin/$name ]] || { warn "$name: not found in the Archelon repo"; return 1; }
+  root install -Dm755 "$REPO/system/usr/local/bin/$name" "/usr/local/bin/$name"
+}
+
+current_theme() {
+  archelon-theme list 2>/dev/null | awk '/<- current/ {print ($1 == "custom" ? $2 : $1); exit}'
+}
+
+# The recipes: what an app needs past its packages.
+recipe() {   # recipe NAME
+  case $1 in
+    node)
+      # mise's global Node: the latest LTS, with npm; corepack gives pnpm and yarn (it
+      # isn't bundled with newer Node, so it comes from npm then).
+      x in_home mise use -g node@lts || return 1
+      if ((DRY_RUN)) || ! in_home mise exec -- corepack --version >/dev/null 2>&1; then
+        x in_home mise exec -- npm install -g corepack || return 1
+      fi
+      x in_home mise exec -- corepack enable || return 1
+      x in_home mise reshim || true
+      info "node, npm and corepack in every new terminal (mise, from /usr/share/archelon/zshrc)" ;;
+    rust)
+      x rustup default stable || return 1 ;;
+    docker)
+      install_helper docker || return 1
+      install_helper archelon-docker-sudoless || return 1
+      root systemctl enable --now docker.socket || return 1
+      info "docker asks for your password (it's root). Without: archelon-docker-sudoless on (read its warning)" ;;
+    vscode)
+      # The shell's colours reach VS Code through its theme extension (matugen fills it in).
+      local vsix=$SHELL_DIR/matugen/dms-theme.vsix
+      if [[ ! -f $vsix && -n $REPO && -f $REPO/shell/src/matugen/dms-theme.vsix ]]; then
+        vsix=$REPO/shell/src/matugen/dms-theme.vsix
+      fi
+      if [[ -f $vsix ]] || ((DRY_RUN)); then
+        x code --install-extension "$vsix" --force || { warn "couldn't add the Archelon theme to VS Code"; return 0; }
+        x python3 - "${XDG_CONFIG_HOME:-$HOME/.config}/Code/User/settings.json" <<'PY' || true
+import json, os, sys
+path = sys.argv[1]
+try:
+    with open(path) as f:
+        data = json.load(f)
+except FileNotFoundError:
+    data = {}
+except ValueError:
+    sys.exit(0)   # comments or a typo: yours, left alone
+if "workbench.colorTheme" not in data:
+    data["workbench.colorTheme"] = "Dynamic Base16 DankShell"
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
+        json.dump(data, f, indent=4)
+PY
+        # Fill the theme in now, from the current colours.
+        local cur
+        cur=$(current_theme)
+        [[ -n $cur ]] && { x archelon-theme "$cur" >/dev/null 2>&1 || true; }
+        info "VS Code follows your Archelon theme (Dynamic Base16 DankShell)"
+      fi ;;
+    commandslate)
+      has archelon-commandslate || ((DRY_RUN)) || { warn "archelon-commandslate isn't installed (run Update Archelon)"; return 1; }
+      x archelon-commandslate install || return 1 ;;
+  esac
+}
+
+cmd_install() {
+  local want="" rec=0 reinstall=0 id ids="" pkgs="" aur="" failed="" done_ok="" st
+  while (($#)); do
+    case $1 in
+      --recommended) rec=1 ;;
+      --reinstall)   reinstall=1 ;;
+      -*) die "install: unknown option $1" 2 ;;
+      *) known "$1" || die "unknown app '$1' (these are: $ALL_IDS)" 2; want+=" $1" ;;
+    esac
+    shift
+  done
+  if ((rec)); then
+    for id in $ALL_IDS; do load "$id"; [[ $REC = true ]] && want+=" $id"; done
+  fi
+  [[ -n $want ]] || die "install what? (archelon-dev install ID... or --recommended; see archelon-dev list)" 2
+  for id in $want; do
+    [[ " $ids " == *" $id "* ]] && continue
+    load "$id"
+    st=$(state)
+    case $st in
+      unavailable) warn "$NAME: $(why_unavailable)"; continue ;;
+      installed) ((reinstall)) || { ok "$NAME: already installed"; continue; } ;;
+    esac
+    ids+=" $id"
+    pkgs+=" $PACMAN"
+    [[ -n $AUR ]] && aur+=" $id"
+  done
+  ids=${ids# }
+  [[ -n $ids ]] || { info "Nothing to install."; return 0; }
+
+  step "Installing: $(for id in $ids; do load "$id"; printf '%s, ' "$NAME"; done | sed 's/, $//')"
+  if [[ -n ${pkgs// /} ]]; then
+    step "Packages from the Arch repos"
+    local needed=--needed
+    ((reinstall)) && needed=""
+    # shellcheck disable=SC2086  # lists of names
+    if ! root pacman -S $needed --noconfirm $pkgs; then
+      warn "pacman couldn't install them (an old package list? Update Archelon first, then try again)"
+      return 1
+    fi
+  fi
+  if [[ -n $aur ]]; then
+    step "From the AUR"
+    if ! has makepkg || ! has git || ! pkg_installed base-devel; then
+      root pacman -S --needed --noconfirm base-devel git || { warn "couldn't install base-devel and git, to build them"; return 1; }
+    fi
+    for id in $aur; do
+      load "$id"
+      info "$NAME ($AUR)"
+      build_aur "$AUR" "$AUR_SOURCES" || failed+=" $id"
+    done
+  fi
+  for id in $ids; do
+    [[ " $failed " == *" $id "* ]] && continue
+    load "$id"
+    if [[ -n $RECIPE ]]; then
+      step "$NAME"
+      recipe "$RECIPE" || { failed+=" $id"; continue; }
+    fi
+    done_ok+=" $id"
+  done
+
+  step "Done$( ((DRY_RUN)) && echo " (a dry run: nothing changed)")"
+  for id in $done_ok; do load "$id"; ok "$NAME"; done
+  for id in $failed; do load "$id"; warn "$NAME didn't install (see above)"; done
+  [[ -z $failed ]]
+}
+
+# Packages Archelon itself depends on stay (Python + uv removes uv; Node.js keeps mise).
+protected() {
+  local f
+  [[ $1 = python ]] && return 0
+  [[ -n $REPO ]] || return 1
+  for f in base desktop; do
+    [[ -f $REPO/packages/$f.txt ]] && grep -qw -- "$1" <<<"$(sed 's/#.*//' "$REPO/packages/$f.txt")" && return 0
+  done
+  return 1
+}
+
+cmd_remove() {
+  local id want="" pkgs="" p
+  while (($#)); do
+    case $1 in
+      --yes) YES=1 ;;
+      -*) die "remove: unknown option $1" 2 ;;
+      *) known "$1" || die "unknown app '$1' (these are: $ALL_IDS)" 2; want+=" $1" ;;
+    esac
+    shift
+  done
+  [[ -n $want ]] || die "remove what? (archelon-dev remove ID...)" 2
+  for id in $want; do
+    load "$id"
+    step "Removing $NAME"
+    case $RECIPE in
+      node) x in_home mise unuse -g node || x in_home mise uninstall node --all || true; continue ;;
+      rust) has rustup && { x rustup toolchain uninstall stable || true; } ;;
+      docker) root systemctl disable --now docker.socket docker.service || true ;;
+      commandslate)
+        has archelon-commandslate || { warn "archelon-commandslate isn't installed"; continue; }
+        x archelon-commandslate remove || warn "archelon-commandslate couldn't remove it"
+        continue ;;
+    esac
+    for p in $PACMAN $AUR_PACKAGES; do
+      if protected "$p"; then info "$p stays (Archelon uses it)"
+      elif pkg_installed "$p" || ((DRY_RUN)); then pkgs+=" $p"; fi
+    done
+  done
+  [[ -n ${pkgs// /} ]] || { info "Nothing else to remove."; return 0; }
+  local confirm=""
+  ((YES)) && confirm=--noconfirm
+  # shellcheck disable=SC2086  # lists of names
+  root pacman -Rns $confirm $pkgs
+}
+
+# ---- the command line --------------------------------------------------------------------
+args=()
+for a in "$@"; do
+  case $a in
+    --dry-run) DRY_RUN=1 ;;
+    -h|--help) usage; exit 0 ;;
+    *) args+=("$a") ;;
+  esac
+done
+set -- ${args[@]+"${args[@]}"}
+((EUID != 0)) || ((DRY_RUN)) || [[ ${1:-list} = list ]] || die "run it as your normal user, not root (it asks for your password)"
+cmd=${1:-list}
+shift || true
+case $cmd in
+  list)    cmd_list "$@" ;;
+  install) cmd_install "$@" ;;
+  remove)  cmd_remove "$@" ;;
+  *)       die "unknown command '$cmd' (list, install, remove; see --help)" 2 ;;
+esac

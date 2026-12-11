@@ -49,6 +49,8 @@ else
 fi
 alias grep='grep --color=auto'
 (( $+commands[zoxide] )) && eval "$(zoxide init zsh)"
+# mise's tools (Node.js from the Developer menu, and whatever you add with mise use -g).
+(( $+commands[mise] )) && eval "$(mise activate zsh)"
 if (( $+commands[fzf] )); then
   source <(fzf --zsh) 2>/dev/null   # Ctrl + R history search, Ctrl + T files, Alt + C folders
 fi

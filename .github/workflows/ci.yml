@@ -19,7 +19,8 @@ jobs:
             tools/*.sh tests/*.sh \
             system/usr/local/bin/archelon-update system/usr/local/bin/archelon-rollback migrations/*.sh \
             system/usr/local/bin/archelon-secureboot system/usr/local/bin/archelon-docker-sudoless \
-            system/usr/local/bin/archelon-fingerprint
+            system/usr/local/bin/archelon-fingerprint system/usr/local/bin/archelon-commandslate \
+            system/usr/local/bin/archelon-dev
           python3 -m py_compile system/usr/local/bin/archelon-theme \
             system/usr/local/bin/archelon-plugin system/usr/local/bin/archelon-style \
             branding/logo/generate.py
@@ -42,6 +43,8 @@ jobs:
           tests/migrations.sh
       - name: fingerprint setup
         run: tests/fingerprint.sh
+      - name: the Developer menu (archelon-dev, its catalogue, extras-dev.txt)
+        run: tests/dev.sh
       - name: 3-finger swipe, the workspace row, hold Super
         run: |
           sudo apt-get install -y -qq lua5.4 >/dev/null
