@@ -5,6 +5,8 @@
 #   - user/look.lua: windows glide to a snap, a maximise or a new tile (no bounce); a
 #     deeper shadow under the window in front
 #   - Ghostty's settings (theme, font, padding), unless you have your own
+#   - Super + Return opens archelon-terminal (Ghostty with a graphics card, foot
+#     otherwise), where user/vars.lua still has Archelon's foot
 # A file is replaced only while it is one Archelon shipped (0.11 to 0.14) and you haven't
 # edited; one you changed is left alone, with a note. A copy goes to archelon-backup.
 
@@ -30,6 +32,12 @@ for name in classic look overrides; do
   changed=1
 done
 ((changed)) && info "floating windows: new titlebars and edges (from your next login, or hyprctl reload)"
+
+vars=$cfg/hypr/user/vars.lua
+if [[ -f $vars && ! -L $vars ]] && grep -qE '^  terminal += "foot",$' "$vars"; then
+  sed -i -E 's/^(  terminal += )"foot",$/\1"archelon-terminal",   -- Ghostty with a graphics card, foot otherwise (archelon-terminal)/' "$vars"
+  info "Super + Return: $(archelon-terminal --which 2>/dev/null || echo foot)"
+fi
 
 if [[ ! -e $cfg/ghostty/config && ! -e $cfg/ghostty/config.ghostty ]]; then
   mkdir -p "$cfg/ghostty"

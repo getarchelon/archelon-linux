@@ -339,11 +339,15 @@ printf 'uwsm=%s\nelogind=%s\nloginctl=%s\nsystemctl=%s\nusermgr=%s\nhibernate=%s
         const finalEnv = restoreWrapperEnv(Object.assign({}, cursorEnv, overrideEnv));
 
         if (desktopEntry.runInTerminal) {
-            const terminal = SessionData.resolveTerminal() || "xterm";
+            // Neovim, btop and other terminal apps: in Archelon's terminal (archelon-terminal
+            // picks Ghostty or foot), unless a terminal was chosen ($TERMINAL, or the shell's
+            // override), which gets the usual -e.
+            const chosen = SessionData.resolveTerminal();
             const escapedCmd = cmd.map(arg => escapeShellArg(arg)).join(" ");
             const shellCmd = prefix.length > 0 ? `${prefix} ${escapedCmd}` : escapedCmd;
+            const title = desktopEntry.name || "";
             Quickshell.execDetached({
-                command: [terminal, "-e", "sh", "-c", shellCmd],
+                command: chosen ? [chosen, "-e", "sh", "-c", shellCmd] : ["archelon-terminal", "--title=" + title, "--", "sh", "-c", shellCmd],
                 workingDirectory: workDir,
                 environment: finalEnv
             });

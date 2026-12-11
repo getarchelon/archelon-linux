@@ -1137,6 +1137,10 @@ else
   migrate
 fi
 expect "Ghostty's settings, when there were none" "$(grep -c '^theme = dankcolors' "$XDG_CONFIG_HOME/ghostty/config")" 1
+printf 'return {\n  terminal    = "foot",\n}\n' > "$U/vars.lua"; migrate
+expect "Super + Return: archelon-terminal, where it was Archelon's foot" "$(grep -c '^  terminal    = "archelon-terminal",' "$U/vars.lua")" 1
+printf 'return {\n  terminal    = "kitty",\n}\n' > "$U/vars.lua"; migrate
+expect "  your own terminal: kept" "$(grep -c '"kitty"' "$U/vars.lua")" 1
 echo 'font-size = 20' > "$XDG_CONFIG_HOME/ghostty/config"
 migrate
 expect "yours: kept" "$MIGRATION_STATUS $(cat "$XDG_CONFIG_HOME/ghostty/config")" "0 font-size = 20"

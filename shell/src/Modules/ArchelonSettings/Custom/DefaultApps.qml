@@ -80,8 +80,15 @@ Column {
         terminals.setText([file].concat(rest).join("\n") + "\n");
         const e = entry(id);
         const cmd = e && e.command && e.command.length ? String(e.command[0]).split("/").pop() : "";
-        if (cmd)
-            SessionData.set("terminalOverride", cmd);
+        if (!cmd)
+            return;
+        // foot or Ghostty: archelon-terminal's choice (~/.config/archelon/terminal), which
+        // Super + Return and every "run in a terminal" use. Another terminal: the shell
+        // starts that one for terminal apps.
+        const own = cmd === "foot" || cmd === "ghostty";
+        SessionData.set("terminalOverride", own ? "" : cmd);
+        if (own)
+            Quickshell.execDetached(["sh", "-c", 'd="${XDG_CONFIG_HOME:-$HOME/.config}/archelon"; mkdir -p "$d" && printf "%s\\n" "$1" > "$d/terminal"', "sh", cmd]);
     }
 
     Component.onCompleted: {

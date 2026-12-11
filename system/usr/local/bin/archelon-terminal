@@ -1,19 +1,51 @@
 #!/bin/sh
-# Run a command in Archelon's terminal (foot), for buttons, launcher entries and scripts
-# that need one. The one place that names the terminal.
+# Run a command in Archelon's terminal, for Super + Return, launcher entries that run in a
+# terminal (Neovim, btop), buttons and scripts. The one place that names the terminal.
 #
 #   archelon-terminal [--title=TITLE] [--hold] [--] [COMMAND [ARG...]]
+#   archelon-terminal --which      print the terminal it would use
 #
 #   --title=TITLE   the window's title
 #   --hold          after the command ends, say how it ended and wait for Enter before
 #                   closing, so its output can be read
 #
 # No command: a terminal with your shell.
+#
+# Which terminal: Ghostty on a machine with a real graphics card (Intel, AMD, NVIDIA),
+# foot otherwise: Ghostty needs OpenGL 4.3, which virtual machines' GPUs (virtio, VMware,
+# QEMU's) and the plain framebuffer don't have, and foot draws on the CPU. Your own
+# choice wins: ARCHELON_TERMINAL=foot|ghostty in the environment, or that word in
+# ~/.config/archelon/terminal.
 set -eu
+
+# A real graphics card: Ghostty can draw. Only the drivers' names are read (sysfs links),
+# which never wakes a sleeping NVIDIA card.
+gpu() {
+  for d in /sys/class/drm/card[0-9]*/device/driver; do
+    [ -e "$d" ] || continue
+    case $(basename "$(readlink -f "$d")") in
+      i915|xe|amdgpu|radeon|nouveau|nvidia) return 0 ;;
+    esac
+  done
+  return 1
+}
+
+choose() {
+  choice=${ARCHELON_TERMINAL:-}
+  if [ -z "$choice" ] && [ -r "${XDG_CONFIG_HOME:-$HOME/.config}/archelon/terminal" ]; then
+    choice=$(tr -d '[:space:]' < "${XDG_CONFIG_HOME:-$HOME/.config}/archelon/terminal")
+  fi
+  case $choice in
+    foot|ghostty) command -v "$choice" >/dev/null 2>&1 && { echo "$choice"; return; } ;;
+  esac
+  if command -v ghostty >/dev/null 2>&1 && gpu; then echo ghostty; else echo foot; fi
+}
+term=$(choose)
 
 title="" hold=0
 while [ $# -gt 0 ]; do
   case $1 in
+    --which)   echo "$term"; exit 0 ;;
     --title=*) title=${1#--title=} ;;
     --title)   title=${2:?--title needs a value}; shift ;;
     --hold)    hold=1 ;;
@@ -34,5 +66,16 @@ else printf "\n\033[31mFailed (exit %s).\033[0m \033[2mPress Enter to close.\033
 read -r _' sh "$@"
 fi
 
-if [ -n "$title" ]; then exec foot --title="$title" -- "$@"; fi
-exec foot -- "$@"
+case $term in
+  ghostty)
+    # Ghostty takes the command after -e (the last option); with none, your shell.
+    if [ -n "$title" ]; then
+      [ $# -gt 0 ] && exec ghostty --title="$title" -e "$@"
+      exec ghostty --title="$title"
+    fi
+    [ $# -gt 0 ] && exec ghostty -e "$@"
+    exec ghostty ;;
+  *)
+    if [ -n "$title" ]; then exec foot --title="$title" -- "$@"; fi
+    exec foot -- "$@" ;;
+esac

@@ -5,11 +5,12 @@
 #     `prepare`, which builds the titlebars at login so the first floating window
 #     already has one
 #   - archelon-session: runs that at each login
-#   - Ghostty preinstalled again, beside foot (Super + Return stays foot)
+#   - Ghostty preinstalled again, and archelon-terminal choosing it with a graphics card
+#     (foot otherwise); apps that run in a terminal (Neovim) open in it
 #   - the agents' guide, for all of the above and the Hyprland update gate
 
 bin=${ARCHELON_BIN:-/usr/local/bin}
-for f in archelon-titlebars archelon-session; do
+for f in archelon-titlebars archelon-session archelon-terminal; do
   [[ -L $bin/$f ]] || install_root_file "system/usr/local/bin/$f" "$bin/$f" 755
 done
 [[ -L /usr/share/archelon/AGENTS.md ]] || install_root_file system/usr/share/archelon/AGENTS.md /usr/share/archelon/AGENTS.md

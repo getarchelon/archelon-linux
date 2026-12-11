@@ -114,8 +114,7 @@ it, and a config of your own is never touched. The original is `nvim/` in this r
 | **Files** | Archelon's own file browser: tabs, split view, thumbnails, drives |
 | **Google Chrome** | Browser (the default; Firefox if Chrome can't be installed) |
 | **Geary** | Email |
-| **foot** | Terminal (Super+Return), with zsh: suggestions as you type, syntax colours, a starship prompt |
-| **Ghostty** | A second terminal, drawn on the GPU, in the same colours (make it Super+Return in `~/.config/hypr/user/vars.lua`) |
+| **Ghostty** / **foot** | The terminal (Super+Return), with zsh: suggestions as you type, syntax colours, a starship prompt. Ghostty with a graphics card, foot in a virtual machine (it needs no OpenGL); pick one for good in Settings › Apps › Default apps |
 | **Screenshot: Capture Area**, **Screenshot: Fullscreen** | To the clipboard and Pictures/Screenshots (also Print / Shift+Print, or Alt+Shift+4 / Alt+Shift+3 as on a Mac) |
 | **Screen Recording: Record Area**, **Record Fullscreen**, **Stop** | Video to Videos/Recordings, file copied to the clipboard (also Ctrl+Print / Ctrl+Shift+Print; press again to stop) |
 | **Screenshot or record** | Alt+Shift+5, as on a Mac: a toolbar to capture or record the screen, a window, or a selection you can move and resize (press again to stop recording) |

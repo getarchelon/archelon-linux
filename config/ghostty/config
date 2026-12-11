@@ -1,7 +1,7 @@
-# Ghostty: Archelon's settings (yours to change). Preinstalled beside foot, which
-# Super + Return opens (foot draws on the CPU; Ghostty needs OpenGL 4.3, which virtual
-# machines often lack). Make Ghostty the one: terminal = "ghostty" in
-# ~/.config/hypr/user/vars.lua.
+# Ghostty: Archelon's settings (yours to change). Super + Return and terminal apps
+# (Neovim) open Ghostty on a machine with a graphics card, foot otherwise: Ghostty needs
+# OpenGL 4.3, which virtual machines often lack (archelon-terminal). Pick one for good in
+# Settings > Apps > Default apps, or write foot or ghostty in ~/.config/archelon/terminal.
 # Colours follow the theme: archelon-theme writes themes/dankcolors.
 theme = dankcolors
 font-family = JetBrainsMono Nerd Font
