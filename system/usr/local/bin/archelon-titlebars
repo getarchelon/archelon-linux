@@ -16,10 +16,13 @@
 # top to maximise (archelon_snap.cpp below). A dragged window also never goes up under
 # the bar, where its titlebar couldn't be grabbed again. And Snap Assist: after a snap,
 # the shell offers your other windows for the space left (archelon-shell's snapassist).
+# And the buttons' hover: quiet icons on the bar, a soft round highlight under the one
+# you point at, the close button turning red (archelon_look.cpp).
 #
 #   archelon-titlebars           status: built, building or failed, and where
 #   archelon-titlebars path      the plugin for the installed Hyprland (exit 1: none yet)
 #   archelon-titlebars ensure    build in the background if needed, then show the bars
+#   archelon-titlebars prepare   the same, quietly (at login: ready before you float)
 #   archelon-titlebars build     build now, in the foreground (prints the compiler)
 set -uo pipefail
 
@@ -34,7 +37,7 @@ tag()    { sed -n 's/^#define GIT_TAG *"\([^"]*\)".*/\1/p' "$HEADER" 2>/dev/null
 
 c=$(commit)
 # Bumped when Archelon's addition to hyprbars changes, so installs build it again.
-BUILD=7
+BUILD=8
 so=$DATA/$c/hyprbars-$BUILD.so
 log=$STATE/titlebars.log
 failed=$DATA/$c/failed
@@ -529,14 +532,38 @@ void archelonSnapExit() {
     g.snapped.clear();
 }
 CPP
+  cat >"$dir/archelon_look.cpp" <<'CPP'
+// Archelon: how the titlebar buttons answer the pointer (archelon-titlebars).
+// The buttons sit on the bar as quiet icons; the one under the pointer gets a soft
+// round highlight, and close turns red. Close is the first button added.
+#include <hyprland/src/plugins/PluginAPI.hpp>
+#include <hyprland/src/config/values/types/ColorValue.hpp>
+#include <hyprland/src/helpers/Color.hpp>
+
+namespace {
+    SP<Config::Values::CColorValue> hoverColor, closeHoverColor;
+}
+
+void archelonLookInit(HANDLE handle) {
+    hoverColor      = makeShared<Config::Values::CColorValue>("plugin:hyprbars:button_hover_color", "Archelon: a button under the pointer", 0x22ffffff);
+    closeHoverColor = makeShared<Config::Values::CColorValue>("plugin:hyprbars:close_hover_color", "Archelon: the close button under the pointer", 0xffe5484d);
+    HyprlandAPI::addConfigValueV2(handle, hoverColor);
+    HyprlandAPI::addConfigValueV2(handle, closeHoverColor);
+}
+
+CHyprColor archelonButtonHover(size_t index) {
+    const auto& v = index == 0 ? closeHoverColor : hoverColor;
+    return CHyprColor(v ? (uint64_t)v->value() : 0x22ffffff);
+}
+CPP
   python3 - "$dir/main.cpp" <<'PY' || return 1
 import sys
 p = sys.argv[1]
 s = open(p).read()
 edits = [
-    ('#include "globals.hpp"\n', '#include "globals.hpp"\nvoid archelonSnapInit(HANDLE, SP<Config::Values::CBoolValue>);\nvoid archelonSnapExit();\n'),
+    ('#include "globals.hpp"\n', '#include "globals.hpp"\nvoid archelonSnapInit(HANDLE, SP<Config::Values::CBoolValue>);\nvoid archelonSnapExit();\nvoid archelonLookInit(HANDLE);\n'),
     ('    HyprlandAPI::addLuaFunction(PHANDLE, "hyprbars", "set_title", ::setLuaTitle);\n',
-     '    HyprlandAPI::addLuaFunction(PHANDLE, "hyprbars", "set_title", ::setLuaTitle);\n    archelonSnapInit(PHANDLE, g_pGlobalState->config.enabled);\n'),
+     '    HyprlandAPI::addLuaFunction(PHANDLE, "hyprbars", "set_title", ::setLuaTitle);\n    archelonSnapInit(PHANDLE, g_pGlobalState->config.enabled);\n    archelonLookInit(PHANDLE);\n'),
     ('APICALL EXPORT void PLUGIN_EXIT() {\n', 'APICALL EXPORT void PLUGIN_EXIT() {\n    archelonSnapExit();\n'),
 ]
 for old, new in edits:
@@ -550,7 +577,9 @@ import sys
 p = sys.argv[1]
 s = open(p).read()
 edits = [
-    ('#include "barDeco.hpp"\n', '#include "barDeco.hpp"\nbool archelonDrawsOwnTitlebar(PHLWINDOW w);\n'),
+    ('#include "barDeco.hpp"\n', '#include "barDeco.hpp"\nbool archelonDrawsOwnTitlebar(PHLWINDOW w);\nCHyprColor archelonButtonHover(size_t index);\n'),
+    ('        color.a *= a;\n\n        CBox buttonBox',
+     '        if (m_iButtonHoverState & (1u << i))\n            color = archelonButtonHover(i);\n        color.a *= a;\n\n        CBox buttonBox'),
     ("    m_pWindow = pWindow;\n", "    m_pWindow = pWindow;\n    m_hidden  = archelonDrawsOwnTitlebar(pWindow);\n"),
     ("    m_hidden            = false;\n", "    m_hidden            = archelonDrawsOwnTitlebar(PWINDOW);\n"),
 ]
@@ -593,7 +622,7 @@ build() {
   curl -fsSL --max-time 120 "https://codeload.github.com/$REPO/tar.gz/$ref" | tar -xz -C "$tmp" --strip-components=1 \
     || { say "Download failed"; return 1; }
   own_titlebars "$tmp/hyprbars" || { say "hyprbars changed: Archelon's addition doesn't fit"; return 1; }
-  make -C "$tmp/hyprbars" -j"$(nproc)" SRC="main.cpp barDeco.cpp BarPassElement.cpp archelon_csd.cpp archelon_snap.cpp" \
+  make -C "$tmp/hyprbars" -j"$(nproc)" SRC="main.cpp barDeco.cpp BarPassElement.cpp archelon_csd.cpp archelon_snap.cpp archelon_look.cpp" \
     || { say "Build failed"; return 1; }
   links "$tmp/hyprbars/hyprbars.so" || return 1
   mkdir -p "$DATA/$c"
@@ -620,6 +649,15 @@ case ${1:-status} in
     flock -n 9 || { say "Already building"; exit 1; }
     build || { mkdir -p "$DATA/$c"; date +%s >"$failed"; exit 1; }
     show ;;
+  prepare)
+    # At login: build ahead, quietly, so the first floating window already has its bar.
+    [[ -n $c && ! -f $so ]] || exit 0
+    if [[ -f $failed ]] && (( $(date +%s) - $(cat "$failed" 2>/dev/null || echo 0) < RETRY_AFTER )); then exit 1; fi
+    mkdir -p "$STATE"
+    exec 9>"$STATE/titlebars.lock"
+    flock -n 9 || exit 0
+    command -v nm-online >/dev/null && nm-online -q -t 120 2>/dev/null
+    if build >"$log" 2>&1; then show; else mkdir -p "$DATA/$c"; date +%s >"$failed"; exit 1; fi ;;
   ensure)
     [[ -n $c && ! -f $so ]] || { show; exit 0; }
     if [[ -f $failed ]] && (( $(date +%s) - $(cat "$failed" 2>/dev/null || echo 0) < RETRY_AFTER )); then exit 1; fi
@@ -653,5 +691,5 @@ case ${1:-status} in
   -h|--help|help)
     sed -n '2,/^set /{/^set /d;s/^# \{0,1\}//;p}' "$0" ;;
   *)
-    say "Usage: archelon-titlebars [status|path|ensure|build]"; exit 2 ;;
+    say "Usage: archelon-titlebars [status|path|ensure|prepare|build]"; exit 2 ;;
 esac

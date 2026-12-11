@@ -213,6 +213,15 @@ source "$ARCHELON_ROOT/lib/common.sh"
   || die "the repo in ${ARCHELON_ROOT/#$HOME/\~} is older than archelon-update; run its install.sh, or pull it"
 # shellcheck source=lib/migrations.sh
 source "$ARCHELON_ROOT/lib/migrations.sh"
+# Hyprland updates wait for a release tested with them (an older repo has no lib/hyprland.sh).
+if [[ -f $ARCHELON_ROOT/lib/hyprland.sh ]]; then
+  # shellcheck source=lib/hyprland.sh
+  source "$ARCHELON_ROOT/lib/hyprland.sh"
+else
+  hyprland_installed() { :; }
+  hyprland_is_tested() { :; }
+  hyprland_upstream() { printf '%s\n' "$1"; }
+fi
 # shellcheck source=steps/70-branding.sh
 source "$ARCHELON_ROOT/steps/70-branding.sh"   # write_os_release, installed_version
 
@@ -571,7 +580,14 @@ upgrade_system() {
   if [[ $DRY_RUN = 1 ]]; then
     run "$ARCHELON_SUDO" "${cmd[@]}"
     if has_cmd checkupdates; then
-      ok "$(checkupdates 2>/dev/null | wc -l) package(s) to upgrade"
+      local list
+      list=$(checkupdates 2>/dev/null || true)
+      ok "$(grep -c . <<<"$list") package(s) to upgrade"
+      local next
+      next=$(awk '$1 == "hyprland" { print $4 }' <<<"$list")
+      if [[ -n $next ]] && ! hyprland_is_tested "$next"; then
+        info "[dry-run] Hyprland $(hyprland_upstream "$next") isn't tested with this Archelon yet: it would wait"
+      fi
     else
       ok "would upgrade every package"
     fi
@@ -581,17 +597,69 @@ upgrade_system() {
   # A pacman cut off last time (killed, the power went) left its lock, and every run after
   # would stop at "unable to lock database"; removed only when nothing is using it.
   pacman_unlock_db
+  # Hyprland only moves to a version this release was tested with (lib/hyprland.sh). The
+  # repos are synced first to see what's offered, and the upgrade follows at once, so
+  # nothing is ever installed against a newer database than the rest (no partial upgrade).
+  local before offered hold=() held=""
+  before=$(hyprland_installed)
+  if [[ -n $before ]]; then
+    STEP_TITLE="System upgrade (pacman -Sy)"
+    as_root pacman -Sy || die "pacman -Sy failed (no network, or a mirror is down)"
+    offered=$(hyprland_offered)
+    if [[ -n $offered && $offered != "$before" ]] && ! hyprland_is_tested "$offered"; then
+      mapfile -t hold < <(hyprland_family)
+      held=$(IFS=,; echo "${hold[*]}")
+      info "Hyprland $(hyprland_upstream "$offered") isn't tested with Archelon $(describe) yet: staying on $(hyprland_upstream "$before") (with ${#hold[@]} of its packages) until a release is"
+    fi
+    cmd=(pacman -Su)
+  fi
+  [[ -n $held ]] && cmd+=(--ignore "$held")
+  local done=0
   if [[ -t 0 && $ARCHELON_SUDO = sudo ]]; then
     # In a terminal: pacman shows its list and asks, as usual.
     spin_stop
     printf '\n'
-    sudo "${cmd[@]}" || die "pacman -Syu failed"
+    sudo "${cmd[@]}" && done=1
     printf '\n'
   else
-    STEP_TITLE="System upgrade (pacman -Syu)"
-    as_root "${cmd[@]}" --noconfirm || die "pacman -Syu failed"
+    STEP_TITLE="System upgrade (${cmd[*]:0:2})"
+    as_root "${cmd[@]}" --noconfirm && done=1
   fi
+  if ((!done)) && [[ -n $held ]]; then
+    # Something else now needs the newer Hyprland libraries: a system that can't update
+    # at all is worse than an untested Hyprland, so everything goes, and is checked below.
+    warn "the upgrade needs the newer Hyprland packages too; taking them"
+    held="" cmd=(pacman -Su)
+    as_root "${cmd[@]}" --noconfirm && done=1
+  fi
+  ((done)) || die "pacman -Syu failed"
   ok "packages up to date"
+  check_hyprland "$before"
+}
+
+# After the upgrade: Hyprland starts and your config loads; titlebars for a new one.
+check_hyprland() {
+  local before=$1 now missing errs
+  now=$(hyprland_installed)
+  [[ -n $now ]] || return 0
+  if ! missing=$(hyprland_missing_libs); then
+    # A held Hyprland whose other libraries moved on wouldn't start: take its new version.
+    warn "Hyprland $(hyprland_upstream "$now") would no longer start ($(awk '{ print $1 }' <<<"$missing" | paste -sd' ')); updating it"
+    as_root pacman -Su --noconfirm || die "couldn't update Hyprland, and the installed one can't start: run pacman -Syu"
+    now=$(hyprland_installed)
+    hyprland_missing_libs >/dev/null || die "Hyprland can't start: its libraries are missing (archelon-rollback restores the system as it was)"
+  fi
+  [[ $now != "$before" ]] || return 0
+  info "Hyprland $(hyprland_upstream "$before") -> $(hyprland_upstream "$now"): takes effect at your next login"
+  if ! errs=$(hyprland_config_errors); then
+    warn "your Hyprland config has errors with Hyprland $(hyprland_upstream "$now"):"
+    while IFS= read -r line; do warn "  $line"; done <<<"$errs"
+    warn "fix them before logging out (~/.config/hypr/check.sh), or roll back: archelon-rollback"
+  fi
+  # The titlebars are a plugin built per Hyprland: build the new one now, in the
+  # background, so the Classic desktop has them from the next login.
+  has_cmd archelon-titlebars && (archelon-titlebars prepare >/dev/null 2>&1 &)
+  return 0
 }
 
 # ---- 3. migrations -------------------------------------------------------------------

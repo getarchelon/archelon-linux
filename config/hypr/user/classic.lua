@@ -44,10 +44,10 @@ M.MINIMIZED = "special:minimized"
 
 M.TAG_FLOATED = "archelon-floated"   -- floated by its workspace: tiled again when that ends
 M.TAG_OPENED = "archelon-opened"     -- floated by the opening rule (becomes TAG_FLOATED)
-M.TITLEBAR = 30                      -- hyprbars' bar_height below
+M.TITLEBAR = 34                      -- hyprbars' bar_height below
 M.OPEN_W = "min(1100,monitor_w*0.64)"
 M.OPEN_H = "min(760,monitor_h*0.68)"
-M.STEP = 36                          -- one step of the cascade: clears a titlebar
+M.STEP = 40                          -- one step of the cascade: clears a titlebar
 M.STEPS = 4                          -- then back to the middle
 M.INSET = 10                         -- a tiled window coming away, drawn in by this much
 M.WHOLE = 0.8                        -- wider and taller than this share: it had the screen
@@ -408,7 +408,7 @@ function M.plugin_path()
   if not commit or commit == "" then return nil end
   local data = os.getenv("XDG_DATA_HOME") or (HOME .. "/.local/share")
   -- BUILD in archelon-titlebars: bumped when Archelon's addition to hyprbars changes.
-  local path = data .. "/archelon/titlebars/" .. commit .. "/hyprbars-7.so"
+  local path = data .. "/archelon/titlebars/" .. commit .. "/hyprbars-8.so"
   return read(path) ~= nil and path or nil, path
 end
 
@@ -424,12 +424,12 @@ end
 
 -- The theme's colours (what archelon-theme writes), for the bar.
 local function palette()
-  local c = { bar = "1d2024", text = "c1c7ce", quiet = "8b9198", accent = "94cdf7", danger = "ffb4ab" }
+  local c = { bar = "1d2024", text = "e1e2e8", quiet = "c1c7ce", accent = "94cdf7", danger = "ffb4ab" }
   local j = read(HOME .. "/.cache/dms/dms-colors.json")
   if j then
     local mode = j:match('"mode"%s*:%s*"(%a+)"') or "dark"
     local block = j:match('"colors"%s*:%s*{.-"' .. mode .. '"%s*:%s*(%b{})') or ""
-    c.bar = block:match('"surface_container"%s*:%s*"#(%x+)"') or c.bar
+    c.bar = block:match('"surface_container_low"%s*:%s*"#(%x+)"') or c.bar
     c.text = block:match('"on_surface"%s*:%s*"#(%x+)"') or c.text
     c.quiet = block:match('"on_surface_variant"%s*:%s*"#(%x+)"') or c.quiet
     c.accent = block:match('"primary"%s*:%s*"#(%x+)"') or c.accent
@@ -437,6 +437,12 @@ local function palette()
   end
   return c
 end
+
+-- The bar: one quiet strip in the window's own colour, the title centred, and the
+-- buttons as thin icons (close, maximise, tile, minimise from the right). Pointing at
+-- one lays a soft round highlight under it; close turns red (archelon-titlebars).
+-- Glyphs: the window icons in the Nerd Font (Codicons), which every install has.
+M.ICONS = { close = "\u{eab8}", maximize = "\u{eab9}", tile = "\u{eb56}", minimize = "\u{eaba}" }
 
 local buttons_added = false
 local function style_bars()
@@ -451,16 +457,15 @@ local function style_bars()
         ["col.text"] = "rgb(" .. c.text .. ")",
         bar_text_font = "Inter",
         bar_text_size = 11,
-        bar_text_weight = "medium",
+        bar_text_weight = "semibold",
         bar_text_align = "center",
         bar_title_enabled = true,
         bar_part_of_window = true,
         bar_precedence_over_border = true,
-        bar_padding = 12,
-        bar_button_padding = 8,
+        bar_padding = 8,
+        bar_button_padding = 2,
         bar_buttons_alignment = "right",
-        icon_on_hover = true,
-        inactive_button_color = "rgba(" .. c.quiet .. "55)",
+        icon_on_hover = false,
         on_double_click = maximize,
       },
     },
@@ -468,20 +473,25 @@ local function style_bars()
   -- Window snapping's preview (archelon-titlebars): the accent, see-through. Only for a
   -- build with snapping (it adds hyprbars.snap); an older one doesn't know the key.
   if hl.plugin.hyprbars and hl.plugin.hyprbars.snap then
-    pcall(hl.config, { plugin = { hyprbars = { snap_color = "rgba(" .. c.accent .. "40)" } } })
+    pcall(hl.config, { plugin = { hyprbars = { snap_color = "rgba(" .. c.accent .. "33)" } } })
   end
+  -- The buttons' hover (a build from archelon-titlebars 8 on).
+  pcall(hl.config, { plugin = { hyprbars = {
+    button_hover_color = "rgba(" .. c.text .. "24)",
+    close_hover_color = "rgb(e5484d)",
+  } } })
   if not buttons_added and hl.plugin.hyprbars and hl.plugin.hyprbars.add_button then
     buttons_added = true
-    local function button(color, icon, action)
-      hl.plugin.hyprbars.add_button({ bg_color = "rgb(" .. color .. ")", fg_color = "rgb(" .. c.bar .. ")",
-        size = 13, icon = icon, action = action })
+    local function button(icon, action)
+      hl.plugin.hyprbars.add_button({ bg_color = "rgba(00000000)", fg_color = "rgb(" .. c.quiet .. ")",
+        size = 26, icon = icon, action = action })
     end
     -- Right to left: close, maximise, tile, minimise. A tiled window has no bar, so the
     -- way back to floating is Super + T (or the workspace, Super + L).
-    button(c.danger, "×", [[hyprctl dispatch 'hl.dsp.window.close()']])
-    button(c.accent, "+", maximize)
-    button(c.quiet, "◫", [[hyprctl eval 'require("user.classic").tile_window()']])
-    button(c.quiet, "−", [[hyprctl eval 'require("user.classic").minimize()']])
+    button(M.ICONS.close, [[hyprctl dispatch 'hl.dsp.window.close()']])
+    button(M.ICONS.maximize, maximize)
+    button(M.ICONS.tile, [[hyprctl eval 'require("user.classic").tile_window()']])
+    button(M.ICONS.minimize, [[hyprctl eval 'require("user.classic").minimize()']])
   end
 end
 

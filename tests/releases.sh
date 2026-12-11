@@ -199,6 +199,46 @@ expect "back on main, at its tip" "$(git -C "$I" symbolic-ref -q --short HEAD) $
 ARCHELON_DIR=$I "$I/system/usr/local/bin/archelon-update" --follow releases >/dev/null
 expect "and back to releases" "$(cat "$XDG_STATE_HOME/archelon/follow")" releases
 
+echo "== Hyprland waits for a release tested with it (lib/hyprland.sh)"
+# A fake pacman: Hyprland OFFERED in the repos, INSTALLED here; every call logged.
+mkdir -p "$TMP/pacbin"
+cat > "$TMP/pacbin/pacman" <<'SH'
+#!/bin/sh
+echo "$*" >> "$PACLOG"
+case $1 in
+  -Q) [ "$2" = hyprland ] && echo "hyprland $INSTALLED" ;;
+  -Qq) printf '%s\n' hyprland hyprutils aquamarine hyprlang xdg-desktop-portal-hyprland firefox ;;
+  -Si) echo "Version         : $OFFERED" ;;
+  -Su) [ -n "${FAIL_HELD:-}" ] && case " $* " in *" --ignore "*) exit 1 ;; esac ;;
+esac
+exit 0
+SH
+chmod +x "$TMP/pacbin/pacman"
+gate() {   # gate OFFERED [env...]: run the upgrade step, print the pacman calls
+  : > "$TMP/paclog"
+  env PATH="$TMP/pacbin:$PATH" PACLOG="$TMP/paclog" INSTALLED=0.57.2-1 OFFERED="$1" "${@:2}" ARCHELON_DIR="$I" \
+    "$I/system/usr/local/bin/archelon-update" --no-pull </dev/null >"$TMP/gate-out" 2>&1
+  grep -E '^-S[yu]' "$TMP/paclog" | flat
+}
+expect "a tested Hyprland comes in with the rest" "$(gate 1:0.57.2-3)" "-Sy -Su --noconfirm"
+expect "an untested one waits, with its libraries" "$(gate 0.58.0-1)" \
+  "-Sy -Su --ignore hyprland,hyprutils,aquamarine,hyprlang,xdg-desktop-portal-hyprland --noconfirm"
+expect "  and says so" "$(grep -c "Hyprland 0.58.0 isn't tested" "$TMP/gate-out")" 1
+expect "the same version: nothing held" "$(gate 0.57.2-1)" "-Sy -Su --noconfirm"
+expect "held but blocking the rest: everything goes" "$(gate 0.58.0-1 FAIL_HELD=1)" \
+  "-Sy -Su --ignore hyprland,hyprutils,aquamarine,hyprlang,xdg-desktop-portal-hyprland --noconfirm -Su --noconfirm"
+(
+  # shellcheck source=lib/hyprland.sh
+  HYPRLAND_TESTED=$TMP/tested; source "$SRC/lib/hyprland.sh"
+  printf '# comment\n0.57.2\n0.58.*   # a series\n' > "$TMP/tested"
+  r=""; for v in 0.57.2-1 1:0.58.3-2 0.57.3-1 0.59.0-1; do hyprland_is_tested "$v" && r+="$v=yes " || r+="$v=no "; done
+  expect "versions, epochs, globs" "$r" "0.57.2-1=yes 1:0.58.3-2=yes 0.57.3-1=no 0.59.0-1=no "
+  HYPRLAND_TESTED=$TMP/none
+  hyprland_is_tested 9.9.9 && r=yes || r=no
+  expect "no list (an older release): anything goes" "$r" yes
+  ((FAILS == 0))
+) || FAILS=$((FAILS + 1))
+
 echo
 if ((FAILS)); then echo "$FAILS of $COUNT failed"; exit 1; fi
 echo "all $COUNT passed"

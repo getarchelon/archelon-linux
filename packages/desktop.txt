@@ -17,6 +17,7 @@ greetd
 greetd-tuigreet
 
 foot                   # the terminal: draws on the CPU, so it needs no OpenGL (fast in VMs too)
+ghostty                # a second terminal, GPU-drawn (needs OpenGL 4.3; Super + Return stays foot)
 zsh                    # your shell (/usr/share/archelon/zshrc)
 zsh-completions
 zsh-autosuggestions

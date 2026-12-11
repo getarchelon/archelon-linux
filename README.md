@@ -36,6 +36,14 @@ Everything follows one accent colour, so `archelon-theme crimson` turns every bl
 
 <p align="center"><img src="docs/screenshots/windows.png" alt="Three terminals tiled by Hyprland: fastfetch, btop and ls" width="860"></p>
 
+Windows tile by default. **Super+Shift+K** makes every workspace float instead (Super+L
+just the one in front): each window keeps its place and gets a slim titlebar in its own
+colour, with close, maximise, tile and minimise as thin icons that light up under the
+pointer. Drag one to an edge for half the screen, to a corner for a quarter, or to the
+top to maximise; Snap Assist offers your other windows for the space left.
+
+<p align="center"><img src="docs/screenshots/floating.png" alt="The same windows floating, each with a slim titlebar, on the Classic desktop" width="860"></p>
+
 **Super+Space** is one search for everything: apps, open windows, files, settings and
 Archelon's own actions, with instant answers. Type `apps ` to browse everything installed,
 grouped by what it's for.
@@ -103,10 +111,11 @@ it, and a config of your own is never touched. The original is `nvim/` in this r
 
 | In the launcher | |
 | --- | --- |
-| **COSMIC Files** | Fast, modern file browser with thumbnails |
+| **Files** | Archelon's own file browser: tabs, split view, thumbnails, drives |
 | **Google Chrome** | Browser (the default; Firefox if Chrome can't be installed) |
 | **Geary** | Email |
-| **foot** | Terminal, with zsh: suggestions as you type, syntax colours, a starship prompt |
+| **foot** | Terminal (Super+Return), with zsh: suggestions as you type, syntax colours, a starship prompt |
+| **Ghostty** | A second terminal, drawn on the GPU, in the same colours (make it Super+Return in `~/.config/hypr/user/vars.lua`) |
 | **Screenshot: Capture Area**, **Screenshot: Fullscreen** | To the clipboard and Pictures/Screenshots (also Print / Shift+Print, or Alt+Shift+4 / Alt+Shift+3 as on a Mac) |
 | **Screen Recording: Record Area**, **Record Fullscreen**, **Stop** | Video to Videos/Recordings, file copied to the clipboard (also Ctrl+Print / Ctrl+Shift+Print; press again to stop) |
 | **Screenshot or record** | Alt+Shift+5, as on a Mac: a toolbar to capture or record the screen, a window, or a selection you can move and resize (press again to stop recording) |
@@ -252,6 +261,12 @@ Both erase the target disk and leave the running system untouched.
 archelon-update             # the newest signed release, the system (pacman -Syu), new migrations
 archelon-update --dry-run   # what it would do; changes nothing
 ```
+
+Hyprland moves only to a version Archelon has tested: a newer one waits, with its own
+libraries, while everything else updates, and comes in with the next release that lists
+it (`packages/hyprland-tested.txt`). After an upgrade, `archelon-update` checks that
+Hyprland still starts and your config still loads, and builds the titlebars for it
+ahead of your next login.
 
 Or open **Update** from the launcher (Super+Space): it runs the same command in a
 terminal, which stays open until you press a key. **Settings → Software updates** shows

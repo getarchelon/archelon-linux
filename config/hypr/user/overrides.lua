@@ -15,11 +15,27 @@ hl.config({
   cursor = { no_warps = true, warp_on_change_workspace = 0, warp_on_toggle_special = 0, warp_on_monitor_change = 0 },
 })
 
--- Floating windows (the Classic desktop, Super + T, shell dialogs) have no border; tiled
--- ones keep the accent. `float` is a dynamic match: Hyprland re-applies it whenever a
--- window floats or tiles, so Super + T / L / Shift + K update it live. A border-less
--- floating window still resizes from its edge (resize_on_border + extend_border_grab_area).
-hl.window_rule({ name = "floating-no-border", match = { float = true }, border_size = 0 })
+-- Floating windows (the Classic desktop, Super + T, shell dialogs) have no accent ring:
+-- a faint hairline in the theme's outline colour, the same focused or not, gives each
+-- one a clean edge on any wallpaper, and the shadow says which is in front. Tiled ones
+-- keep the accent. `float` is a dynamic match: Hyprland re-applies it whenever a window
+-- floats or tiles, so Super + T / L / Shift + K update it live. A floating window
+-- resizes from its edge (resize_on_border + extend_border_grab_area).
+do
+  local line = "8b9198"
+  local f = io.open(os.getenv("HOME") .. "/.cache/dms/dms-colors.json")
+  if f then
+    local j = f:read("*a")
+    f:close()
+    local mode = j:match('"mode"%s*:%s*"(%a+)"') or "dark"
+    local block = j:match('"colors"%s*:%s*{.-"' .. mode .. '"%s*:%s*(%b{})') or ""
+    line = block:match('"outline_variant"%s*:%s*"#(%x+)"') or line
+  end
+  local hairline = "rgba(" .. line .. "aa)"
+  hl.window_rule({ name = "floating-no-border", match = { float = true }, border_size = 1,
+    border_color = hairline .. " " .. hairline })
+end
+hl.config({ general = { extend_border_grab_area = 12 } })   -- an easy grab on a 1px edge
 
 -- Tabs (Super + G groups windows into tabs): soft browser-style tabs instead of
 -- Hyprland's thin solid bars. Colours follow the theme: the accent and outline that

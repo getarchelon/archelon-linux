@@ -1,0 +1,8 @@
+# Not a package list: the Hyprland versions this Archelon release has been tested with.
+# archelon-update takes a newer Hyprland (and its libraries: hyprutils, aquamarine, ...)
+# only once a release lists it here; until then they wait, and everything else updates
+# (lib/hyprland.sh). The USB image is only built with a Hyprland listed here.
+# Add a version after the VM test (archelon-iso test-vm.sh) passes with it: the desktop,
+# the Classic desktop's titlebars (archelon-titlebars build) and `hyprctl configerrors`.
+# One version per line; a glob (0.57.*) allows a series.
+0.57.2

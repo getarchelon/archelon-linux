@@ -3,6 +3,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Window
 import Quickshell
+import Quickshell.Io
 import qs.Common
 import qs.Services
 import qs.DCommon.Common as DC
@@ -39,6 +40,22 @@ FloatingWindow {
     property bool searching: false
     // The window you're in (FloatingWindow has no "active" of its own).
     readonly property bool isActive: content.Window.active
+
+    // Minimise, maximise and close belong to floating windows (every other floating
+    // window has them in its titlebar). Tiled, the layout and Super + Q do that, so the
+    // header shows none. user/classic.lua writes the mode of the workspace in front.
+    property bool floatingDesktop: false
+
+    FileView {
+        id: desktopModeFile
+
+        path: (Quickshell.env("XDG_RUNTIME_DIR") || "/tmp") + "/archelon-desktop-mode"
+        watchChanges: true
+        printErrors: false
+        onFileChanged: desktopModeFile.reload()
+        onLoaded: win.floatingDesktop = desktopModeFile.text().trim() === "classic"
+        onLoadFailed: win.floatingDesktop = false
+    }
 
     readonly property var _screen: screen ?? (Quickshell.screens.length > 0 ? Quickshell.screens[0] : null)
 
@@ -785,9 +802,11 @@ FloatingWindow {
                     id: windowButtons
 
                     anchors.right: parent.right
-                    anchors.rightMargin: DC.Style.spacingM
+                    anchors.rightMargin: visible ? DC.Style.spacingM : DC.Style.spacingS
                     anchors.verticalCenter: parent.verticalCenter
                     spacing: 4
+                    visible: win.floatingDesktop
+                    width: visible ? implicitWidth : 0
 
                     component WindowButton: DActionButton {
                         buttonSize: 26
@@ -910,7 +929,8 @@ FloatingWindow {
                                 iconSize: 14
                                 iconName: "close"
                                 iconColor: DC.Style.surfaceTextSecondary
-                                opacity: tabHover.hovered || tabChip.current ? 1 : 0
+                                opacity: tabHover.hovered ? 1 : 0
+                                enabled: tabHover.hovered
                                 onClicked: win.closeTab(tabChip.index)
                             }
                         }

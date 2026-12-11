@@ -199,7 +199,7 @@ windows[#windows + 1] = n1
 local before = rules["classic-open-1"].move
 fire("window.open", n1)
 expect("claimed for the workspace", has(n1, C.TAG_FLOATED), true)
-expect("the next opens a step further", rules["classic-open-1"].move ~= before and rules["classic-open-1"].move:find("+72", 1, true) ~= nil, true)
+expect("the next opens a step further", rules["classic-open-1"].move ~= before and rules["classic-open-1"].move:find("+80", 1, true) ~= nil, true)
 
 print("== a maximised window gives way when another opens beside it")
 windows[1].fullscreen = 1
@@ -284,7 +284,7 @@ C.restore("b1")
 expect("  never onto the desktop: the first workspace", windows[5].workspace.name, "1")
 
 print("== whose titlebar: detected; the list is only for overrides")
-expect("no app listed by default", #C.OWN_TITLEBARS, 0)
+expect("only Files listed by default (it draws its own header)", #C.OWN_TITLEBARS == 1 and C.OWN_TITLEBARS[1] == "^org%.archelon%.Files$", true)
 table.insert(C.OWN_TITLEBARS, "^my%.app$")
 expect("an override matches", C.draws_own_titlebar(win("x", "my.app")), true)
 expect("  and nothing else", C.draws_own_titlebar(win("x", "mpv")), false)

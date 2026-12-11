@@ -106,9 +106,6 @@ DFlickable {
                     dropPath: modelData.path
                     tooltipText: modelData.path
                     selected: root.currentPath === modelData.path
-                    actionIcon: "close"
-                    actionTooltip: I18n.tr("Remove from the sidebar")
-                    onActionTriggered: FilesApp.removeBookmark(modelData.path)
                     onClicked: root.select(modelData.path)
                     onMiddleClicked: root.placeTabRequested(modelData.path)
                     onDropped: drop => root.win.dropInto(modelData.path, drop)

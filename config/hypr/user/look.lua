@@ -18,8 +18,8 @@ hl.config({
     dim_strength = 0.06,
     -- A wide, soft shadow under the focused window; a fainter one under the rest.
     shadow = {
-      enabled = true, range = 42, render_power = 3, offset = "0 10",
-      color = "rgba(00000066)", color_inactive = "rgba(00000033)",
+      enabled = true, range = 48, render_power = 3, offset = "0 12",
+      color = "rgba(00000077)", color_inactive = "rgba(00000030)",
     },
     -- Frosted glass for the terminal, the shell's panels and popups.
     blur = {
@@ -42,7 +42,7 @@ hl.curve("soft", { type = "spring", mass = 1, stiffness = 200, damping = 26 })
 hl.animation({ leaf = "global", enabled = true, speed = 10, bezier = "default" })
 hl.animation({ leaf = "border", enabled = true, speed = 6, bezier = "easeOutQuint" })
 hl.animation({ leaf = "windows", enabled = true, speed = 4.5, spring = "soft" })
--- A new window is just there, and the others make room at once: no pop-in, no re-flow.
+-- A new window is just there: no pop-in.
 hl.animation({ leaf = "windowsIn", enabled = false })
 hl.animation({ leaf = "windowsOut", enabled = true, speed = 1.8, bezier = "easeOutQuint", style = "popin 94%" })
 hl.animation({ leaf = "fadeIn", enabled = true, speed = 2.6, bezier = "easeOutExpo" })
@@ -54,8 +54,11 @@ hl.animation({ leaf = "layers", enabled = true, speed = 3.6, bezier = "easeOutEx
 hl.curve("glide", { type = "bezier", points = { {0.05, 0.9}, {0.1, 1} } })
 hl.curve("snap", { type = "spring", mass = 1, stiffness = 320, damping = 30 })
 hl.animation({ leaf = "workspaces", enabled = true, speed = 2.4, bezier = "glide", style = "slidefade 18%" })
--- Tiles re-flowing (open, close, swap, resize): instantly, in their new places.
-hl.animation({ leaf = "windowsMove", enabled = false })
+-- Windows changing place (tiles re-flowing, a snap to a half, maximising, restoring):
+-- a short glide that settles without bouncing. Dragging with the mouse follows the
+-- pointer directly; only the jumps animate.
+hl.curve("settle", { type = "spring", mass = 1, stiffness = 380, damping = 40 })   -- just past critical: no overshoot
+hl.animation({ leaf = "windowsMove", enabled = true, speed = 2.6, spring = "settle" })
 -- Focus dimming eases instead of popping.
 hl.animation({ leaf = "fadeDim", enabled = true, speed = 2.4, bezier = "easeOutExpo" })
 hl.animation({ leaf = "specialWorkspace", enabled = true, speed = 3.4, bezier = "easeOutExpo", style = "slidefadevert 6%" })

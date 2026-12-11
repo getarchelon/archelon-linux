@@ -16,7 +16,7 @@ config started by `archelon-shell`) for the bar, launcher, notifications, lock s
 | Keybinds (keyboard and mouse) | `user/binds.lua` |
 | Workspace row: desktop at the far left, stepping without wrap | `user/workspaces.lua` |
 | Hold Super: the bar's workspaces show their Super + N numbers (watches Super) | `user/superkeys.lua` |
-| Floating workspaces: Super + L floats or tiles the one in front, Super + Shift + K all of them (the Classic desktop). Titlebars on every floating window, minimise to the Dock, snapping (drag to an edge, or Super + Alt + arrows), new windows open centred and cascade | `user/classic.lua` (all: `~/.local/state/archelon/desktop-mode`; set apart: `$XDG_RUNTIME_DIR/archelon-workspace-modes`; titlebars: `archelon-titlebars`) |
+| Floating workspaces: Super + L floats or tiles the one in front, Super + Shift + K all of them (the Classic desktop). Titlebars (built at login by `archelon-titlebars prepare`) on every floating window, a hairline edge (`user/overrides.lua`), minimise to the Dock, snapping (drag to an edge, or Super + Alt + arrows), new windows open centred and cascade | `user/classic.lua` (all: `~/.local/state/archelon/desktop-mode`; set apart: `$XDG_RUNTIME_DIR/archelon-workspace-modes`; titlebars: `archelon-titlebars`) |
 | Alt + Tab: the most recent window first; held, the shell shows them all (ArchelonSwitcher.qml) | `user/switcher.lua` |
 | Must beat DMS Settings | `user/overrides.lua` (loaded after `dms/`) |
 | This machine only (optional, may not exist) | `user/local.lua` |

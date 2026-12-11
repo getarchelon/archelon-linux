@@ -27,6 +27,12 @@ done
 # the shell, so tray apps find a tray.
 systemctl --user start xdg-desktop-autostart.target 2>/dev/null
 
+# The Classic desktop's titlebars are a Hyprland plugin built for the installed Hyprland:
+# after an install or a Hyprland update, build it now, quietly, in the background, so the
+# first window that floats already has its bar (archelon-titlebars prepare does nothing
+# when it's built).
+command -v archelon-titlebars >/dev/null 2>&1 && (archelon-titlebars prepare >/dev/null 2>&1 &)
+
 # Plugins: Beacon's index and shortcuts, then their login hooks.
 if command -v archelon-plugin >/dev/null 2>&1; then
   archelon-plugin rebuild >/dev/null 2>&1

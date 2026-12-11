@@ -1120,6 +1120,28 @@ DRY_RUN=1 run_migration "$W" >>"$TMP/out2" 2>&1
 expect "--dry-run: nothing written" "$([[ -e $NV ]] && echo written || echo none)" none
 nvim_reset
 
+echo "== 1796989405-modern-windows"
+W=1796989405-modern-windows
+U=$XDG_CONFIG_HOME/hypr/user
+rm -rf "$U" "$XDG_CONFIG_HOME/ghostty" "$XDG_CONFIG_HOME/archelon-backup"; mkdir -p "$U"
+# The shipped files come from the release tags (a shallow CI checkout has none: skipped).
+if git -C "$ARCHELON_ROOT" rev-parse -q --verify v0.14.0 >/dev/null; then
+git -C "$ARCHELON_ROOT" show v0.12.0:config/hypr/user/classic.lua > "$U/classic.lua"
+git -C "$ARCHELON_ROOT" show v0.14.0:config/hypr/user/look.lua > "$U/look.lua"
+{ git -C "$ARCHELON_ROOT" show v0.14.0:config/hypr/user/overrides.lua; echo '-- mine'; } > "$U/overrides.lua"
+migrate
+expect "shipped and unedited: the new ones" "$MIGRATION_STATUS $(cmp -s "$U/classic.lua" "$ARCHELON_ROOT/config/hypr/user/classic.lua" && echo classic) $(cmp -s "$U/look.lua" "$ARCHELON_ROOT/config/hypr/user/look.lua" && echo look)" "0 classic look"
+expect "  the old ones copied first" "$(find "$XDG_CONFIG_HOME/archelon-backup" -name '*.lua' | wc -l | tr -d ' ')" 2
+expect "yours edited: kept" "$(tail -1 "$U/overrides.lua")" "-- mine"
+else
+  migrate
+fi
+expect "Ghostty's settings, when there were none" "$(grep -c '^theme = dankcolors' "$XDG_CONFIG_HOME/ghostty/config")" 1
+echo 'font-size = 20' > "$XDG_CONFIG_HOME/ghostty/config"
+migrate
+expect "yours: kept" "$MIGRATION_STATUS $(cat "$XDG_CONFIG_HOME/ghostty/config")" "0 font-size = 20"
+rm -rf "$U" "$XDG_CONFIG_HOME/ghostty" "$XDG_CONFIG_HOME/archelon-backup"
+
 echo "== 1796942635-commandslate"
 W=1796942635-commandslate
 PENDING=$XDG_STATE_HOME/archelon/commandslate-pending
