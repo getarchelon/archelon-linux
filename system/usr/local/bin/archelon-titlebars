@@ -6,7 +6,11 @@
 # it, so this builds it per user, against the Hyprland headers that are installed, at
 # the commit the plugin repo pins for that Hyprland. No root, nothing system-wide:
 #   ~/.local/share/archelon/titlebars/<hyprland commit>/hyprbars.so
-# After a Hyprland update the next Classic session builds again on its own.
+# After a Hyprland update the next Classic session builds again on its own. Hyprland
+# also refuses a plugin built against other versions of its libraries (aquamarine,
+# hyprutils, hyprgraphics, hyprcursor, hyprlang), and those update without a new
+# Hyprland commit; so the versions a build was made with are kept beside it (.deps),
+# and a build for other ones counts as not built (user/classic.lua checks the same).
 #
 # Archelon adds one thing to hyprbars: a window gets a bar only if it asked Hyprland to
 # draw its decorations (xdg-decoration or KDE server-decoration, "server side"), or is
@@ -41,6 +45,20 @@ BUILD=8
 so=$DATA/$c/hyprbars-$BUILD.so
 log=$STATE/titlebars.log
 failed=$DATA/$c/failed
+stamp=${so%.so}.deps
+
+# The library versions Hyprland checks a plugin against, one name=version per line:
+# the same reading as libs() in user/classic.lua, which compares it to $stamp.
+libs() {
+  local p v
+  for p in aquamarine hyprutils hyprgraphics hyprcursor hyprlang; do
+    v=$(sed -n 's/^Version:[[:space:]]*//p' "/usr/lib/pkgconfig/$p.pc" 2>/dev/null | head -n1)
+    v=${v%"${v##*[![:space:]]}"}
+    [[ -n $v ]] && printf '%s=%s\n' "$p" "$v"
+  done
+}
+# Built for this Hyprland and these libraries.
+built() { [[ -n $c && -f $so && -f $stamp && $(<"$stamp") == "$(libs)" ]]; }
 
 say() { printf '%s\n' "$*"; }
 
@@ -627,10 +645,11 @@ build() {
   links "$tmp/hyprbars/hyprbars.so" || return 1
   mkdir -p "$DATA/$c"
   install -m 644 "$tmp/hyprbars/hyprbars.so" "$so.new" && mv -f "$so.new" "$so" || return 1
+  libs >"$stamp" || return 1
   rm -f "$failed"
   # Builds for older Hyprlands are dead weight.
   find "$DATA" -mindepth 1 -maxdepth 1 -type d ! -name "$c" -exec rm -rf {} + 2>/dev/null
-  find "$DATA/$c" -name 'hyprbars*.so' ! -name "${so##*/}" -delete 2>/dev/null
+  find "$DATA/$c" -name 'hyprbars*' ! -name "${so##*/}" ! -name "${stamp##*/}" -delete 2>/dev/null
   say "Built $so"
 }
 
@@ -642,7 +661,7 @@ show() {
 
 case ${1:-status} in
   path)
-    [[ -n $c && -f $so ]] && say "$so" || exit 1 ;;
+    built && say "$so" || exit 1 ;;
   build)
     mkdir -p "$STATE"
     exec 9>"$STATE/titlebars.lock"
@@ -651,7 +670,8 @@ case ${1:-status} in
     show ;;
   prepare)
     # At login: build ahead, quietly, so the first floating window already has its bar.
-    [[ -n $c && ! -f $so ]] || exit 0
+    [[ -n $c ]] || exit 0
+    built && exit 0
     if [[ -f $failed ]] && (( $(date +%s) - $(cat "$failed" 2>/dev/null || echo 0) < RETRY_AFTER )); then exit 1; fi
     mkdir -p "$STATE"
     exec 9>"$STATE/titlebars.lock"
@@ -659,7 +679,8 @@ case ${1:-status} in
     command -v nm-online >/dev/null && nm-online -q -t 120 2>/dev/null
     if build >"$log" 2>&1; then show; else mkdir -p "$DATA/$c"; date +%s >"$failed"; exit 1; fi ;;
   ensure)
-    [[ -n $c && ! -f $so ]] || { show; exit 0; }
+    [[ -z $c ]] && exit 0
+    built && { show; exit 0; }
     if [[ -f $failed ]] && (( $(date +%s) - $(cat "$failed" 2>/dev/null || echo 0) < RETRY_AFTER )); then exit 1; fi
     mkdir -p "$STATE"
     exec 9>"$STATE/titlebars.lock"
@@ -676,7 +697,9 @@ case ${1:-status} in
     fi ;;
   status)
     if [[ -z $c ]]; then say "No Hyprland headers in /usr/include/hyprland"; exit 1; fi
-    if [[ -f $so ]]; then say "Titlebars ready for Hyprland $(tag): $so"
+    if built; then say "Titlebars ready for Hyprland $(tag): $so"
+    elif [[ -f $so ]] && { [[ ! -e $STATE/titlebars.lock ]] || flock -n "$STATE/titlebars.lock" true 2>/dev/null; }; then
+      say "Built for older Hyprland libraries; Classic mode builds it again (or: archelon-titlebars build)"
     elif flock -n "$STATE/titlebars.lock" true 2>/dev/null || [[ ! -e $STATE/titlebars.lock ]]; then
       if [[ -f $failed ]]; then
         say "The build for Hyprland $(tag) failed; log: $log"

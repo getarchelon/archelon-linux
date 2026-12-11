@@ -114,6 +114,23 @@ local built = false
 for _, c in ipairs(execs) do if c == "archelon-titlebars ensure" then built = true end end
 expect("nothing floats: no titlebar build", built, false)
 
+print("== a build for other Hyprland libraries: built again, not loaded")
+do
+  local _, want = C.plugin_path()
+  if want then -- needs Hyprland's headers
+    os.execute("mkdir -p '" .. want:match("^(.*)/") .. "'")
+    local function put(p, s) local f = io.open(p, "w"); f:write(s); f:close() end
+    local stamp = want:gsub("%.so$", ".deps")
+    put(want, "so")
+    expect("no record of its libraries (an older build): not ready", C.plugin_path(), nil)
+    put(stamp, "aquamarine=0.0.1\nhyprgraphics=0.7.0\n")
+    expect("other library versions: not ready", C.plugin_path(), nil)
+    put(stamp, C.libs() .. "\n")
+    expect("these library versions: ready", C.plugin_path(), want)
+    os.remove(want); os.remove(stamp)
+  end
+end
+
 print("== titlebars asked for three times at once: loaded once")
 do
   -- The real command, run by sh, against a hyprctl stand-in whose load is slow.

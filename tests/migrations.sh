@@ -1146,6 +1146,38 @@ migrate
 expect "yours: kept" "$MIGRATION_STATUS $(cat "$XDG_CONFIG_HOME/ghostty/config")" "0 font-size = 20"
 rm -rf "$U" "$XDG_CONFIG_HOME/ghostty" "$XDG_CONFIG_HOME/archelon-backup"
 
+echo "== 1796989406-titlebars-libraries"
+W=1796989406-titlebars-libraries
+# The repo's classic.lua as it was before titlebars checked the library versions.
+pre_libs() {
+  python3 - "$ARCHELON_ROOT/config/hypr/user/classic.lua" "$CONF/user/classic.lua" <<'PY2'
+import re, sys
+s = open(sys.argv[1]).read()
+s = re.sub(r"-- Hyprland also refuses a plugin.*?\n(function M\.plugin_path\(\))", r"\1", s, flags=re.S)
+s = s.replace("  return (read(path) ~= nil and fresh(path)) and path or nil, path", "  return read(path) ~= nil and path or nil, path")
+s = s.replace('/hyprbars-8.so"', '/hyprbars-7.so"')
+open(sys.argv[2], "w").write(s)
+PY2
+}
+reset_conf
+pre_libs
+migrate
+expect "an old classic.lua: as the repo's" "$MIGRATION_STATUS $(cmp -s "$CONF/user/classic.lua" "$ARCHELON_ROOT/config/hypr/user/classic.lua" && echo same)" "0 same"
+migrate
+expect "  second run: nothing doubled" "$MIGRATION_STATUS $(grep -c '^function M.libs()' "$CONF/user/classic.lua")" "0 1"
+reset_conf
+pre_libs
+sed -i 's/^M.OWN_TITLEBARS = .*/M.OWN_TITLEBARS = { "^mine$" }/' "$CONF/user/classic.lua"
+migrate
+expect "  your own edits elsewhere: kept, the check added" "$MIGRATION_STATUS $(grep -c '"^mine\$"' "$CONF/user/classic.lua") $(grep -c 'fresh(path)) and path' "$CONF/user/classic.lua")" "0 1 1"
+reset_conf
+pre_libs
+sed -i 's/^  return read(path) ~= nil and path or nil, path$/  return path/' "$CONF/user/classic.lua"
+cp "$CONF/user/classic.lua" "$TMP/classic-mine.lua"
+migrate
+expect "  plugin_path rewritten by you: left alone" "$MIGRATION_STATUS $(cmp -s "$CONF/user/classic.lua" "$TMP/classic-mine.lua" && echo same)" "0 same"
+reset_conf
+
 echo "== 1796942635-commandslate"
 W=1796942635-commandslate
 PENDING=$XDG_STATE_HOME/archelon/commandslate-pending

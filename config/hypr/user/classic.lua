@@ -403,13 +403,37 @@ local function header(key)
   return s:match("#define " .. key .. '%s+"([^"]*)"')
 end
 
+-- Hyprland also refuses a plugin built against other versions of its libraries, and
+-- those update without a new Hyprland commit. archelon-titlebars keeps the versions a
+-- build was made with beside it (hyprbars-8.deps); a build for other ones isn't loaded
+-- (it would only fail, with a notice each time) but built again. The same reading as
+-- libs() in archelon-titlebars: one name=version per line.
+function M.libs()
+  local out = {}
+  for _, p in ipairs({ "aquamarine", "hyprutils", "hyprgraphics", "hyprcursor", "hyprlang" }) do
+    for line in (read("/usr/lib/pkgconfig/" .. p .. ".pc") or ""):gmatch("[^\n]+") do
+      local v = line:match("^Version:%s*(.-)%s*$")
+      if v then
+        if v ~= "" then out[#out + 1] = p .. "=" .. v end
+        break
+      end
+    end
+  end
+  return table.concat(out, "\n")
+end
+
+local function fresh(path)
+  local stamp = read((path:gsub("%.so$", ".deps")))
+  return stamp ~= nil and stamp:gsub("%s+$", "") == M.libs()
+end
+
 function M.plugin_path()
   local commit = header("GIT_COMMIT_HASH")
   if not commit or commit == "" then return nil end
   local data = os.getenv("XDG_DATA_HOME") or (HOME .. "/.local/share")
   -- BUILD in archelon-titlebars: bumped when Archelon's addition to hyprbars changes.
   local path = data .. "/archelon/titlebars/" .. commit .. "/hyprbars-8.so"
-  return read(path) ~= nil and path or nil, path
+  return (read(path) ~= nil and fresh(path)) and path or nil, path
 end
 
 -- Hyprland's plugin list can come back empty for a moment while the config reloads; a
