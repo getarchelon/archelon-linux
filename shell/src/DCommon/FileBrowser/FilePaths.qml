@@ -4,9 +4,17 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtCore
 import Quickshell
+import Quickshell.Io
 
 Singleton {
     readonly property string home: fromUrl(StandardPaths.writableLocation(StandardPaths.HomeLocation))
+    // This machine's name, as the kernel has it (what hostname and GTK report), lower case.
+    readonly property FileView _hostFile: FileView {
+        path: "/proc/sys/kernel/hostname"
+        blockLoading: true
+        printErrors: false
+    }
+    readonly property string hostName: (_hostFile.text() || "").trim().toLowerCase()
 
     function toFileUrl(path) {
         if (!path)
@@ -18,11 +26,24 @@ Singleton {
         const text = String(value ?? "");
         if (!text.startsWith("file://"))
             return text;
+        // file:///path, or file://HOST/path where HOST is localhost or this machine's name
+        // (some apps and older drag sources name it). Another host isn't a file here, and a
+        // URI that decodes to a NUL or to something relative is no path at all.
+        let rest = text.substring(7);
+        const slash = rest.indexOf("/");
+        if (slash < 0)
+            return "";
+        const host = rest.substring(0, slash).toLowerCase();
+        if (host !== "" && host !== "localhost" && host !== hostName)
+            return "";
+        rest = rest.substring(slash);
+        let path;
         try {
-            return decodeURIComponent(text.substring(7));
+            path = decodeURIComponent(rest);
         } catch (e) {
-            return text.substring(7);
+            path = rest;
         }
+        return path.indexOf("\0") >= 0 ? "" : path;
     }
 
     function expandTilde(path) {
