@@ -1494,6 +1494,31 @@ migrate
 expect "a classic.lua without that line: left alone" "$MIGRATION_STATUS $(head -1 "$CL")" "0 -- mine"
 rm -f "$CL"; export MIGRATIONS_DIR=$PREV_MIG
 
+echo "== 1797081100-no-tile-button"
+W=1797081100-no-tile-button
+PREV_MIG=$MIGRATIONS_DIR; export MIGRATIONS_DIR=$ARCHELON_ROOT/migrations
+CL=$XDG_CONFIG_HOME/hypr/user/classic.lua
+mkdir -p "${CL%/*}"
+git -C "$ARCHELON_ROOT" show HEAD~1:config/hypr/user/classic.lua > "$CL" 2>/dev/null
+if ! grep -q 'button(M.ICONS.tile,' "$CL"; then   # no history here: put the button back
+  python3 - "$ARCHELON_ROOT/config/hypr/user/classic.lua" "$CL" <<'PY'
+import sys
+s = open(sys.argv[1]).read()
+s = s.replace('''    button(M.ICONS.minimize,''', '''    button(M.ICONS.tile, [[hyprctl eval 'require("user.classic").tile_window()']])
+    button(M.ICONS.minimize,''')
+open(sys.argv[2], "w").write(s)
+PY
+fi
+migrate
+expect "the tile button is gone" "$MIGRATION_STATUS $(grep -c 'button(M.ICONS' "$CL") $(grep -c 'ICONS.tile,' "$CL")" "0 3 0"
+cp "$CL" "$TMP/classic.once"
+migrate
+expect "second run: nothing changes" "$(cmp -s "$CL" "$TMP/classic.once" && echo same)" "same"
+printf -- '-- mine\n' > "$CL"
+migrate
+expect "a classic.lua without the button: left alone" "$MIGRATION_STATUS $(head -1 "$CL")" "0 -- mine"
+rm -f "$CL" "$TMP/classic.once"; export MIGRATIONS_DIR=$PREV_MIG
+
 echo "== every repo migration is safe to run twice"
 # Each on a home set up like the installer's (the repo's config/), with root steps only
 # logged and the desktop's commands stubbed: the second run must succeed and change nothing.

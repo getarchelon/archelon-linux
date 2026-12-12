@@ -243,7 +243,7 @@ fire("window.move_to_workspace", windows[1], { id = 2, name = "2" })
 run_timers()
 expect("onto a floating one: floats", windows[1].floating, true)
 
-print("== the titlebar's tile button")
+print("== tile_window (the old titlebar tile button)")
 C.tile_window(windows[1])
 expect("that window tiles, on a floating workspace", windows[1].floating, false)
 
