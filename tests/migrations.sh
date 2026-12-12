@@ -1519,7 +1519,7 @@ mkdir -p "$STUBS"
 for c in systemctl hyprctl Hyprland notify-send archelon-shell quickshell pkill killall gsettings dconf \
          xdg-mime xdg-settings xdg-desktop-menu update-desktop-database loginctl flatpak pacman yay paru \
          gtk-update-icon-cache archelon-plugin fc-cache plymouth-set-default-theme mkinitcpio ufw usermod \
-         gpasswd chsh fprintd-list udevadm busctl gdbus dbus-send pgrep sudo; do
+         gpasswd chsh fprintd-list udevadm busctl gdbus dbus-send pgrep sudo nmcli pkexec; do
   printf '#!/bin/sh\nexit 0\n' > "$STUBS/$c"; chmod +x "$STUBS/$c"
 done
 printf '#!/bin/sh\necho "$*" >> "$TWICE_ROOT_LOG"\nexit 0\n' > "$STUBS/log-sudo"; chmod +x "$STUBS/log-sudo"
