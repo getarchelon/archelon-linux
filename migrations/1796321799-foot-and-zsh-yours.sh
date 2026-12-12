@@ -15,10 +15,10 @@ if [[ -f $vars && ! -L $vars ]] && grep -qE '^  terminal += "ghostty",$' "$vars"
   sed -i -E 's/^(  terminal += )"ghostty",$/\1"foot",/' "$vars"
   info "Super + Return opens foot"
 fi
-for f in foot/foot.ini starship.toml; do
-  [[ -e $cfg/$f ]] && continue
-  mkdir -p "$(dirname "$cfg/$f")"
-  cp "$ARCHELON_ROOT/config/$f" "$cfg/$f"
-done
+# foot's settings no longer: Ghostty is the terminal again (1797200000-ghostty-only).
+if [[ ! -e $cfg/starship.toml ]]; then
+  mkdir -p "$cfg"
+  cp "$ARCHELON_ROOT/config/starship.toml" "$cfg/starship.toml"
+fi
 has_cmd zsh && use_zsh
 exit 0

@@ -340,7 +340,7 @@ printf 'uwsm=%s\nelogind=%s\nloginctl=%s\nsystemctl=%s\nusermgr=%s\nhibernate=%s
 
         if (desktopEntry.runInTerminal) {
             // Neovim, btop and other terminal apps: in Archelon's terminal (archelon-terminal
-            // picks Ghostty or foot), unless a terminal was chosen ($TERMINAL, or the shell's
+            // opens Ghostty), unless a terminal was chosen ($TERMINAL, or the shell's
             // override), which gets the usual -e.
             const chosen = SessionData.resolveTerminal();
             const escapedCmd = cmd.map(arg => escapeShellArg(arg)).join(" ");

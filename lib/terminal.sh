@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# The terminal (foot, through archelon-terminal) and the shell (zsh with Archelon's
+# The terminal (Ghostty, through archelon-terminal) and the shell (zsh with Archelon's
 # defaults). Sourced by lib/common.sh, and by the migration that brings them to installs
 # whose running updater loaded an older lib/common.sh.
 

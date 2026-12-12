@@ -1079,13 +1079,13 @@ fake_zsh
   rm -rf "$XDG_CONFIG_HOME/foot" "$XDG_CONFIG_HOME/starship.toml" "$HOME/.zshrc"
   : > "$TMP/root.log"; migrate
   expect "Super + Return: ghostty becomes foot" "$MIGRATION_STATUS $(grep -c '"foot",' "$VARS")" "0 1"
-  expect "foot and starship settings brought" "$(cmp -s "$XDG_CONFIG_HOME/foot/foot.ini" "$ARCHELON_ROOT/config/foot/foot.ini" && echo foot) $([[ -f $XDG_CONFIG_HOME/starship.toml ]] && echo starship)" "foot starship"
+  expect "starship settings brought, foot's no longer" "$([[ -e $XDG_CONFIG_HOME/foot ]] && echo foot) $([[ -f $XDG_CONFIG_HOME/starship.toml ]] && echo starship)" " starship"
   expect "a ~/.zshrc that sources the defaults" "$(grep -cxF 'source /usr/share/archelon/zshrc' "$HOME/.zshrc")" 1
   printf 'return {\n  terminal    = "kitty",\n}\n' > "$VARS"
   printf 'alias x=y\n' > "$HOME/.zshrc"
-  echo mine > "$XDG_CONFIG_HOME/foot/foot.ini"
+  echo mine > "$XDG_CONFIG_HOME/starship.toml"
   migrate
-  expect "your terminal, foot settings and ~/.zshrc kept" "$MIGRATION_STATUS $(grep -c kitty "$VARS") $(cat "$XDG_CONFIG_HOME/foot/foot.ini") $(head -1 "$HOME/.zshrc" | grep -c archelon) $(grep -c 'alias x=y' "$HOME/.zshrc")" "0 1 mine 1 1"
+  expect "your terminal, starship settings and ~/.zshrc kept" "$MIGRATION_STATUS $(grep -c kitty "$VARS") $(cat "$XDG_CONFIG_HOME/starship.toml") $(head -1 "$HOME/.zshrc" | grep -c archelon) $(grep -c 'alias x=y' "$HOME/.zshrc")" "0 1 mine 1 1"
   migrate
   expect "second run: the line isn't doubled" "$MIGRATION_STATUS $(grep -c 'archelon/zshrc' "$HOME/.zshrc")" "0 1"
 )
@@ -1147,6 +1147,36 @@ echo 'font-size = 20' > "$XDG_CONFIG_HOME/ghostty/config"
 migrate
 expect "yours: kept" "$MIGRATION_STATUS $(cat "$XDG_CONFIG_HOME/ghostty/config")" "0 font-size = 20"
 rm -rf "$U" "$XDG_CONFIG_HOME/ghostty" "$XDG_CONFIG_HOME/archelon-backup"
+
+echo "== 1797200000-ghostty-only"
+W=1797200000-ghostty-only
+# pacman -Q answers from $TMP/installed; everything else it is asked is logged.
+printf '#!/bin/sh\nif [ "$1" = -Q ]; then grep -qx "$2" "%s/installed"; exit; fi\necho "pacman $*" >> "%s/pacman.log"\n' "$TMP" "$TMP" > "$TMP/bin/pacman"
+chmod +x "$TMP/bin/pacman"
+( export PATH=$TMP/bin:$PATH
+  printf 'ghostty\nfoot\n' > "$TMP/installed"; : > "$TMP/pacman.log"; rm -f "$XDG_CONFIG_HOME/archelon/terminal"
+  migrate
+  expect "foot uninstalled, Ghostty kept" "$MIGRATION_STATUS $(cat "$TMP/pacman.log")" "0 pacman -Rns --noconfirm foot"
+  mkdir -p "$XDG_CONFIG_HOME/archelon"; echo foot > "$XDG_CONFIG_HOME/archelon/terminal"; : > "$TMP/pacman.log"
+  migrate
+  expect "foot chosen yourself: kept" "$MIGRATION_STATUS $(wc -l < "$TMP/pacman.log" | tr -d ' ')" "0 0"
+  rm -f "$XDG_CONFIG_HOME/archelon/terminal"; printf 'foot\n' > "$TMP/installed"; : > "$TMP/pacman.log"
+  migrate
+  expect "no Ghostty: installed, foot left until it is there" "$MIGRATION_STATUS $(flat < "$TMP/pacman.log")" "0 pacman -S --needed --noconfirm ghostty"
+)
+rm -f "$TMP/bin/pacman" "$TMP/installed" "$TMP/pacman.log"
+
+echo "== 1797200001-ghostty-only-yours"
+W=1797200001-ghostty-only-yours
+G=$XDG_CONFIG_HOME/ghostty/config
+mkdir -p "${G%/*}"
+git -C "$ARCHELON_ROOT" show 36448e4:config/ghostty/config > "$G" 2>/dev/null || cp "$ARCHELON_ROOT/config/ghostty/config" "$G"
+migrate
+expect "shipped and unedited: the new one, with prompt jumps" "$MIGRATION_STATUS $(cmp -s "$G" "$ARCHELON_ROOT/config/ghostty/config" && echo new) $(grep -c jump_to_prompt "$G")" "0 new 2"
+echo 'font-size = 20' > "$G"
+migrate
+expect "yours: kept" "$MIGRATION_STATUS $(cat "$G")" "0 font-size = 20"
+rm -rf "$XDG_CONFIG_HOME/ghostty" "$XDG_CONFIG_HOME/archelon-backup"
 
 echo "== 1796989406-titlebars-libraries"
 W=1796989406-titlebars-libraries

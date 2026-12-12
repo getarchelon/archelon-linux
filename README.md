@@ -114,7 +114,7 @@ it, and a config of your own is never touched. The original is `nvim/` in this r
 | **Files** | Archelon's own file browser: tabs, split view, thumbnails, drives |
 | **Google Chrome** | Browser (the default; Firefox if Chrome can't be installed) |
 | **Geary** | Email |
-| **Ghostty** / **foot** | The terminal (Super+Return), with zsh: suggestions as you type, syntax colours, a starship prompt. Ghostty with a graphics card, foot in a virtual machine (it needs no OpenGL); pick one for good in Settings › Apps › Default apps |
+| **Ghostty** | The terminal (Super+Return), with zsh: suggestions as you type, syntax colours, a starship prompt. In a virtual machine, with no graphics card, it draws on the CPU |
 | **Screenshot: Capture Area**, **Screenshot: Fullscreen** | To the clipboard and Pictures/Screenshots (also Print / Shift+Print, or Alt+Shift+4 / Alt+Shift+3 as on a Mac) |
 | **Screen Recording: Record Area**, **Record Fullscreen**, **Stop** | Video to Videos/Recordings, file copied to the clipboard (also Ctrl+Print / Ctrl+Shift+Print; press again to stop) |
 | **Screenshot or record** | Alt+Shift+5, as on a Mac: a toolbar to capture or record the screen, a window, or a selection you can move and resize (press again to stop recording) |
@@ -370,7 +370,7 @@ migrations/           fixes for existing installs, run by archelon-update
 plugins/              the built-in plugins and the curated list (catalog.toml)
 packages/             package lists (base, desktop, apps, per GPU vendor, gaming)
 system/               files installed under / (session, greeter, helpers, the agent guide)
-config/               ~/.config files: hypr, foot, starship, fastfetch
+config/               ~/.config files: hypr, ghostty, starship, fastfetch
 branding/             logo, wallpapers, boot splash, os-release
 shell/                Archelon Shell: its source (src/, forked from DMS) and build
 docs/screenshots/     the pictures in this README
