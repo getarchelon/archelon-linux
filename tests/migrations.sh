@@ -1377,7 +1377,7 @@ expect "os-release too: written by rename" "$(grep -c "install -Dm644 .* $ARCHEL
 echo "== Archelon Shell is swapped in, never removed first"
 SD=$ARCHELON_SHELL_DEST
 old_shell() { rm -rf "$SD" "$SD".archelon-*; mkdir -p "$SD"; echo old > "$SD/shell.qml"; rm -f "$XDG_STATE_HOME/archelon/shell.key"; }
-new_shell() { cmp -s "$SD/shell.qml" "$ARCHELON_ROOT/shell/src/shell.qml" && echo new || cat "$SD/shell.qml" 2>/dev/null || echo missing; }
+new_shell() { if cmp -s "$SD/shell.qml" "$ARCHELON_ROOT/shell/src/shell.qml"; then echo new; else cat "$SD/shell.qml" 2>/dev/null || echo missing; fi; }
 leftovers() { ls -d "$SD".archelon-* 2>/dev/null | wc -l | tr -d ' '; }
 fixture eight
 old_shell; update; st=$?

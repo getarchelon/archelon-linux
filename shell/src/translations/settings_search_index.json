@@ -12514,7 +12514,6 @@
     "category": "Multiplexers",
     "keywords": [
       "general",
-      "herdr",
       "integrations",
       "multiplexer",
       "multiplexers",
@@ -12534,7 +12533,6 @@
     "tabIndex": 32,
     "category": "Multiplexers",
     "keywords": [
-      "herdr",
       "integrations",
       "multiplexers",
       "sessions",
@@ -12545,7 +12543,7 @@
     ],
     "icon": "terminal",
     "parentLabel": "System & integrations",
-    "description": "tmux, zellij, and herdr sessions"
+    "description": "tmux and zellij sessions"
   },
   {
     "section": "muxSessionFilter",

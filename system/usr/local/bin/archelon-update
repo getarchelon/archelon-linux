@@ -254,7 +254,8 @@ backup_config() {   # backup_config WHY  -> prints the archive's name
   tmp=$(mktemp "$BACKUPS/.new.XXXXXX")
   # Links into a checkout (distro-dev) stay links; the files behind them aren't copied.
   if ! { tar -C "$cfg" -czf "$tmp" "${dirs[@]}" 2>>"$LOG" && mv -f "$tmp" "$BACKUPS/$name.tar.gz"; }; then
-    rm -f "$tmp"; return 1
+    rm -f "$tmp"
+    return 1
   fi
   find "$BACKUPS" -maxdepth 1 -name '.new.*' -mmin +60 -delete 2>/dev/null || true
   # The newest five (names start with the time, so they sort).
