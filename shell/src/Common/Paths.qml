@@ -140,9 +140,9 @@ Singleton {
     }
 
     function getAppIcon(appId: string, desktopEntry: var): string {
-        if (appId === "org.quickshell") {
-            return Qt.resolvedUrl("../assets/danklogo.svg");
-        }
+        // The shell's own windows (Settings, dialogs) wear Archelon Shell's icon.
+        if (appId === "org.quickshell")
+            return themedIconPath("archelon-shell") || Qt.resolvedUrl("../assets/danklogo.svg");
 
         const moddedId = moddedAppId(appId);
         if (moddedId !== appId)
@@ -168,9 +168,8 @@ Singleton {
     }
 
     function getAppName(appId: string, desktopEntry: var): string {
-        if (isDmsAppId(appId)) {
-            return "dms";
-        }
+        if (isDmsAppId(appId))
+            return "Archelon Shell";
 
         return desktopEntry && desktopEntry.name ? desktopEntry.name : appId;
     }
