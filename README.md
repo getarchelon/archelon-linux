@@ -42,7 +42,7 @@ colour, with close, maximise, tile and minimise as thin icons that light up unde
 pointer. Drag one to an edge for half the screen, to a corner for a quarter, or to the
 top to maximise; Snap Assist offers your other windows for the space left.
 
-<p align="center"><img src="docs/screenshots/floating.png" alt="The same windows floating, each with a slim titlebar, on the Classic desktop" width="860"></p>
+<p align="center"><img src="docs/screenshots/floating.png" alt="Files floating with its slim titlebar on the Classic desktop, the Dock below" width="860"></p>
 
 **Super+Space** is one search for everything: apps, open windows, files, settings and
 Archelon's own actions, with instant answers. Type `apps ` to browse everything installed,
@@ -195,6 +195,8 @@ archelon-theme light        # or dark, toggle
 16 wallpapers come with it, all Archelon's own: the signature turtle over a field of shell
 plates, and a prehistoric sea in every theme colour, the giant turtle swimming in three of
 them. Each one leads with a colour, so picking a theme picks a wallpaper to match.
+
+<p align="center"><img src="branding/wallpapers/archelon-signature.png" alt="The signature wallpaper: the pixel turtle swimming side on over a faint field of shell plates, a thin red line below it" width="860"></p>
 
 ## A quiet boot
 
