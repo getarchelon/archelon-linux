@@ -1,6 +1,17 @@
 # Archelon's zsh defaults, sourced by ~/.zshrc (which is yours: add to it, or remove the
 # line that sources this file to start from nothing). Updated with Archelon.
 
+# A terminal opened from an AppImage (CommandSlate) inherits its ARGV0, and zsh passes an
+# exported ARGV0 as the name of every command it runs: programs that go by their name
+# (mise, busybox) then break. And each AppImage started from inside another adds its
+# mount to PATH, left there once it closes: the ones that are gone are dropped.
+unset ARGV0
+() {
+  local d; local -a keep
+  for d in $path; do [[ $d != /tmp/.mount_* || -d $d ]] && keep+=("$d"); done
+  path=($keep)
+}
+
 # Tools installed into your home (Claude Code, Grok, Antigravity, pip --user, ...).
 typeset -U path
 path=("$HOME/.local/bin" "$HOME/.grok/bin" $path)
@@ -56,7 +67,7 @@ if (( $+commands[fzf] )); then
 fi
 
 # The terminal learns the folder you are in (new terminals open there: Ctrl + Shift + N)
-# and where each prompt starts (jump between them: Ctrl + Shift + Z / X in foot).
+# and where each prompt starts (jump between them: Ctrl + Shift + Z / X in Ghostty).
 _archelon_osc7() { print -n "\e]7;file://${HOST}${PWD// /%20}\e\\"; }
 _archelon_osc133() { print -n '\e]133;A\e\\'; }
 autoload -Uz add-zsh-hook

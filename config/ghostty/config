@@ -1,7 +1,6 @@
-# Ghostty: Archelon's settings (yours to change). Super + Return and terminal apps
-# (Neovim) open Ghostty on a machine with a graphics card, foot otherwise: Ghostty needs
-# OpenGL 4.3, which virtual machines often lack (archelon-terminal). Pick one for good in
-# Settings > Apps > Default apps, or write foot or ghostty in ~/.config/archelon/terminal.
+# Ghostty: Archelon's terminal, and its settings (yours to change). Super + Return and
+# terminal apps (Neovim) open it through archelon-terminal; without a graphics card (a
+# virtual machine) it draws with OpenGL from the CPU.
 # Colours follow the theme: archelon-theme writes themes/dankcolors.
 theme = dankcolors
 font-family = JetBrainsMono Nerd Font
@@ -15,3 +14,7 @@ cursor-style = bar
 gtk-titlebar = false
 window-decoration = server
 confirm-close-surface = false
+# Ctrl + Shift + N: a new window in the same folder (Ghostty's own, zsh tells it where
+# you are). Ctrl + Shift + Z / X: up and down from one prompt to the next.
+keybind = ctrl+shift+z=jump_to_prompt:-1
+keybind = ctrl+shift+x=jump_to_prompt:1

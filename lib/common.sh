@@ -200,8 +200,6 @@ source "$ARCHELON_ROOT/lib/file-picker.sh"
 source "$ARCHELON_ROOT/lib/terminal.sh"
 # shellcheck source=lib/browser.sh
 source "$ARCHELON_ROOT/lib/browser.sh"
-# shellcheck source=lib/files.sh
-source "$ARCHELON_ROOT/lib/files.sh"
 # shellcheck source=lib/neovim.sh
 source "$ARCHELON_ROOT/lib/neovim.sh"
 

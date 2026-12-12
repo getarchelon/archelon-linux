@@ -1079,13 +1079,13 @@ fake_zsh
   rm -rf "$XDG_CONFIG_HOME/foot" "$XDG_CONFIG_HOME/starship.toml" "$HOME/.zshrc"
   : > "$TMP/root.log"; migrate
   expect "Super + Return: ghostty becomes foot" "$MIGRATION_STATUS $(grep -c '"foot",' "$VARS")" "0 1"
-  expect "foot and starship settings brought" "$(cmp -s "$XDG_CONFIG_HOME/foot/foot.ini" "$ARCHELON_ROOT/config/foot/foot.ini" && echo foot) $([[ -f $XDG_CONFIG_HOME/starship.toml ]] && echo starship)" "foot starship"
+  expect "starship settings brought, foot's no longer" "$([[ -e $XDG_CONFIG_HOME/foot ]] && echo foot) $([[ -f $XDG_CONFIG_HOME/starship.toml ]] && echo starship)" " starship"
   expect "a ~/.zshrc that sources the defaults" "$(grep -cxF 'source /usr/share/archelon/zshrc' "$HOME/.zshrc")" 1
   printf 'return {\n  terminal    = "kitty",\n}\n' > "$VARS"
   printf 'alias x=y\n' > "$HOME/.zshrc"
-  echo mine > "$XDG_CONFIG_HOME/foot/foot.ini"
+  echo mine > "$XDG_CONFIG_HOME/starship.toml"
   migrate
-  expect "your terminal, foot settings and ~/.zshrc kept" "$MIGRATION_STATUS $(grep -c kitty "$VARS") $(cat "$XDG_CONFIG_HOME/foot/foot.ini") $(head -1 "$HOME/.zshrc" | grep -c archelon) $(grep -c 'alias x=y' "$HOME/.zshrc")" "0 1 mine 1 1"
+  expect "your terminal, starship settings and ~/.zshrc kept" "$MIGRATION_STATUS $(grep -c kitty "$VARS") $(cat "$XDG_CONFIG_HOME/starship.toml") $(head -1 "$HOME/.zshrc" | grep -c archelon) $(grep -c 'alias x=y' "$HOME/.zshrc")" "0 1 mine 1 1"
   migrate
   expect "second run: the line isn't doubled" "$MIGRATION_STATUS $(grep -c 'archelon/zshrc' "$HOME/.zshrc")" "0 1"
 )
@@ -1147,6 +1147,36 @@ echo 'font-size = 20' > "$XDG_CONFIG_HOME/ghostty/config"
 migrate
 expect "yours: kept" "$MIGRATION_STATUS $(cat "$XDG_CONFIG_HOME/ghostty/config")" "0 font-size = 20"
 rm -rf "$U" "$XDG_CONFIG_HOME/ghostty" "$XDG_CONFIG_HOME/archelon-backup"
+
+echo "== 1797200000-ghostty-only"
+W=1797200000-ghostty-only
+# pacman -Q answers from $TMP/installed; everything else it is asked is logged.
+printf '#!/bin/sh\nif [ "$1" = -Q ]; then grep -qx "$2" "%s/installed"; exit; fi\necho "pacman $*" >> "%s/pacman.log"\n' "$TMP" "$TMP" > "$TMP/bin/pacman"
+chmod +x "$TMP/bin/pacman"
+( export PATH=$TMP/bin:$PATH
+  printf 'ghostty\nfoot\n' > "$TMP/installed"; : > "$TMP/pacman.log"; rm -f "$XDG_CONFIG_HOME/archelon/terminal"
+  migrate
+  expect "foot uninstalled, Ghostty kept" "$MIGRATION_STATUS $(cat "$TMP/pacman.log")" "0 pacman -Rns --noconfirm foot"
+  mkdir -p "$XDG_CONFIG_HOME/archelon"; echo foot > "$XDG_CONFIG_HOME/archelon/terminal"; : > "$TMP/pacman.log"
+  migrate
+  expect "foot chosen yourself: kept" "$MIGRATION_STATUS $(wc -l < "$TMP/pacman.log" | tr -d ' ')" "0 0"
+  rm -f "$XDG_CONFIG_HOME/archelon/terminal"; printf 'foot\n' > "$TMP/installed"; : > "$TMP/pacman.log"
+  migrate
+  expect "no Ghostty: installed, foot left until it is there" "$MIGRATION_STATUS $(flat < "$TMP/pacman.log")" "0 pacman -S --needed --noconfirm ghostty"
+)
+rm -f "$TMP/bin/pacman" "$TMP/installed" "$TMP/pacman.log"
+
+echo "== 1797200001-ghostty-only-yours"
+W=1797200001-ghostty-only-yours
+G=$XDG_CONFIG_HOME/ghostty/config
+mkdir -p "${G%/*}"
+git -C "$ARCHELON_ROOT" show 36448e4:config/ghostty/config > "$G" 2>/dev/null || cp "$ARCHELON_ROOT/config/ghostty/config" "$G"
+migrate
+expect "shipped and unedited: the new one, with prompt jumps" "$MIGRATION_STATUS $(cmp -s "$G" "$ARCHELON_ROOT/config/ghostty/config" && echo new) $(grep -c jump_to_prompt "$G")" "0 new 2"
+echo 'font-size = 20' > "$G"
+migrate
+expect "yours: kept" "$MIGRATION_STATUS $(cat "$G")" "0 font-size = 20"
+rm -rf "$XDG_CONFIG_HOME/ghostty" "$XDG_CONFIG_HOME/archelon-backup"
 
 echo "== 1796989406-titlebars-libraries"
 W=1796989406-titlebars-libraries
@@ -1347,7 +1377,7 @@ expect "os-release too: written by rename" "$(grep -c "install -Dm644 .* $ARCHEL
 echo "== Archelon Shell is swapped in, never removed first"
 SD=$ARCHELON_SHELL_DEST
 old_shell() { rm -rf "$SD" "$SD".archelon-*; mkdir -p "$SD"; echo old > "$SD/shell.qml"; rm -f "$XDG_STATE_HOME/archelon/shell.key"; }
-new_shell() { cmp -s "$SD/shell.qml" "$ARCHELON_ROOT/shell/src/shell.qml" && echo new || cat "$SD/shell.qml" 2>/dev/null || echo missing; }
+new_shell() { if cmp -s "$SD/shell.qml" "$ARCHELON_ROOT/shell/src/shell.qml"; then echo new; else cat "$SD/shell.qml" 2>/dev/null || echo missing; fi; }
 leftovers() { ls -d "$SD".archelon-* 2>/dev/null | wc -l | tr -d ' '; }
 fixture eight
 old_shell; update; st=$?
@@ -1465,6 +1495,106 @@ migrate
 expect "a classic.lua without those lines: left alone" "$MIGRATION_STATUS $(head -1 "$CL")" "0 -- mine"
 rm -f "$CL" "$TMP/classic.once"; export MIGRATIONS_DIR=$PREV_MIG
 
+echo "== 1797180000-cosmic-files-system"
+G=1797180000-cosmic-files-system
+PREV_MIG=$MIGRATIONS_DIR; export MIGRATIONS_DIR=$ARCHELON_ROOT/migrations
+mkdir -p "$TMP/cf-bin" "$TMP/cf-apps"
+touch "$TMP/cf-bin/archelon-files" "$TMP/cf-bin/archelon-file-picker" "$TMP/cf-apps/org.archelon.Files.desktop"
+: > "$TMP/root.log"
+ARCHELON_BIN=$TMP/cf-bin ARCHELON_APPS=$TMP/cf-apps run_migration $G >>"$TMP/out2" 2>&1
+expect "is a system migration" "$(migration_scope $G)" system
+expect "archelon-files and its launcher entry go, the file picker stays" \
+  "$MIGRATION_STATUS $(grep -c "^rm -f $TMP/cf-bin/archelon-files $TMP/cf-apps/org.archelon.Files.desktop$" "$TMP/root.log") $(grep -c 'archelon-file-picker\|files-op' "$TMP/root.log")" "0 1 0"
+rm -rf "$TMP/cf-bin" "$TMP/cf-apps"; export MIGRATIONS_DIR=$PREV_MIG
+
+echo "== 1797180001-cosmic-files"
+W=1797180001-cosmic-files
+PREV_MIG=$MIGRATIONS_DIR; export MIGRATIONS_DIR=$ARCHELON_ROOT/migrations
+VARS=$XDG_CONFIG_HOME/hypr/user/vars.lua
+SESSION=$XDG_STATE_HOME/dms/session.json
+mkdir -p "${VARS%/*}" "${SESSION%/*}"
+# xdg-mime: the folder default in a file, each change written down.
+cat > "$TMP/bin/xdg-mime" <<EOF
+#!/bin/sh
+case \$1 in
+  query) cat "$TMP/mime" ;;
+  default) echo "\$2" > "$TMP/mime" ;;
+esac
+EOF
+chmod +x "$TMP/bin/xdg-mime"
+( export PATH=$TMP/bin:$PATH
+  printf 'return {\n  fileManager = "archelon-files",\n}\n' > "$VARS"
+  echo org.archelon.Files.desktop > "$TMP/mime"
+  printf '{"dockPins": {"dock": [], "archelon": ["google-chrome", "org.archelon.Files", "foot"]}, "other": 1}\n' > "$SESSION"
+  migrate
+  expect "Super + E, folders and the Dock: COSMIC Files" \
+    "$MIGRATION_STATUS $(grep -c '"cosmic-files",' "$VARS") $(cat "$TMP/mime") $(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(",".join(d["dockPins"]["archelon"]), d["other"])' "$SESSION")" \
+    "0 1 com.system76.CosmicFiles.desktop google-chrome,com.system76.CosmicFiles,foot 1"
+  printf '{"dockPins": {"archelon": ["com.system76.CosmicFiles", "org.archelon.Files"]}}\n' > "$SESSION"
+  migrate
+  expect "  COSMIC Files pinned already: Files just goes" \
+    "$(python3 -c 'import json,sys; print(",".join(json.load(open(sys.argv[1]))["dockPins"]["archelon"]))' "$SESSION")" "com.system76.CosmicFiles"
+  printf 'return {\n  fileManager = "nautilus",\n}\n' > "$VARS"
+  echo org.gnome.Nautilus.desktop > "$TMP/mime"
+  migrate
+  expect "your own file manager and folder app: kept" "$MIGRATION_STATUS $(grep -c nautilus "$VARS") $(cat "$TMP/mime")" "0 1 org.gnome.Nautilus.desktop"
+)
+rm -f "$TMP/bin/xdg-mime" "$TMP/mime" "$VARS" "$SESSION"; export MIGRATIONS_DIR=$PREV_MIG
+
+echo "== 1797081000-app-maximize-requests"
+W=1797081000-app-maximize-requests
+PREV_MIG=$MIGRATIONS_DIR; export MIGRATIONS_DIR=$ARCHELON_ROOT/migrations
+CL=$XDG_CONFIG_HOME/hypr/user/classic.lua
+mkdir -p "${CL%/*}"
+# The classic.lua before: tiled windows' maximise requests ignored.
+python3 - "$ARCHELON_ROOT/config/hypr/user/classic.lua" "$CL" <<'PY'
+import sys
+s = open(sys.argv[1]).read()
+a = s.index("-- Apps' own maximise requests reach Hyprland"); b = s.index("M.suppress_maximize = ")
+s = s[:a] + ("-- Apps' own maximise requests reach Hyprland only from floating windows: a tiled window's\n"
+             "-- size is the layout's. (user/rules.lua's rule ignores them everywhere; this replaces it.)\n") + s[b:]
+s = s.replace('''  -- What earlier versions added, still in a session that reloads into this one.
+  pcall(hl.window_rule, { name = "classic-tiled-no-maximize", match = { float = false },
+    suppress_event = "maximize", enabled = false })
+''', '''  pcall(hl.window_rule, { name = "classic-tiled-no-maximize", match = { float = false }, suppress_event = "maximize" })
+''')
+open(sys.argv[2], "w").write(s)
+PY
+migrate
+expect "maximise requests answered for tiled windows too: the repo's classic.lua" \
+  "$MIGRATION_STATUS $(cmp -s "$CL" "$ARCHELON_ROOT/config/hypr/user/classic.lua" && echo same)" "0 same"
+migrate
+expect "second run: nothing changes" "$(cmp -s "$CL" "$ARCHELON_ROOT/config/hypr/user/classic.lua" && echo same)" "same"
+printf -- '-- mine\nclassic-tiled-no-maximize\n' > "$CL"
+migrate
+expect "a classic.lua without that line: left alone" "$MIGRATION_STATUS $(head -1 "$CL")" "0 -- mine"
+rm -f "$CL"; export MIGRATIONS_DIR=$PREV_MIG
+
+echo "== 1797081100-no-tile-button"
+W=1797081100-no-tile-button
+PREV_MIG=$MIGRATIONS_DIR; export MIGRATIONS_DIR=$ARCHELON_ROOT/migrations
+CL=$XDG_CONFIG_HOME/hypr/user/classic.lua
+mkdir -p "${CL%/*}"
+git -C "$ARCHELON_ROOT" show HEAD~1:config/hypr/user/classic.lua > "$CL" 2>/dev/null
+if ! grep -q 'button(M.ICONS.tile,' "$CL"; then   # no history here: put the button back
+  python3 - "$ARCHELON_ROOT/config/hypr/user/classic.lua" "$CL" <<'PY'
+import sys
+s = open(sys.argv[1]).read()
+s = s.replace('''    button(M.ICONS.minimize,''', '''    button(M.ICONS.tile, [[hyprctl eval 'require("user.classic").tile_window()']])
+    button(M.ICONS.minimize,''')
+open(sys.argv[2], "w").write(s)
+PY
+fi
+migrate
+expect "the tile button is gone" "$MIGRATION_STATUS $(grep -c 'button(M.ICONS' "$CL") $(grep -c 'ICONS.tile,' "$CL")" "0 3 0"
+cp "$CL" "$TMP/classic.once"
+migrate
+expect "second run: nothing changes" "$(cmp -s "$CL" "$TMP/classic.once" && echo same)" "same"
+printf -- '-- mine\n' > "$CL"
+migrate
+expect "a classic.lua without the button: left alone" "$MIGRATION_STATUS $(head -1 "$CL")" "0 -- mine"
+rm -f "$CL" "$TMP/classic.once"; export MIGRATIONS_DIR=$PREV_MIG
+
 echo "== every repo migration is safe to run twice"
 # Each on a home set up like the installer's (the repo's config/), with root steps only
 # logged and the desktop's commands stubbed: the second run must succeed and change nothing.
@@ -1473,7 +1603,7 @@ mkdir -p "$STUBS"
 for c in systemctl hyprctl Hyprland notify-send archelon-shell quickshell pkill killall gsettings dconf \
          xdg-mime xdg-settings xdg-desktop-menu update-desktop-database loginctl flatpak pacman yay paru \
          gtk-update-icon-cache archelon-plugin fc-cache plymouth-set-default-theme mkinitcpio ufw usermod \
-         gpasswd chsh fprintd-list udevadm busctl gdbus dbus-send pgrep sudo; do
+         gpasswd chsh fprintd-list udevadm busctl gdbus dbus-send pgrep sudo nmcli pkexec; do
   printf '#!/bin/sh\nexit 0\n' > "$STUBS/$c"; chmod +x "$STUBS/$c"
 done
 printf '#!/bin/sh\necho "$*" >> "$TWICE_ROOT_LOG"\nexit 0\n' > "$STUBS/log-sudo"; chmod +x "$STUBS/log-sudo"

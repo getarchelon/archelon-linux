@@ -26,7 +26,7 @@
 --     a config reload and follows the window to another workspace.
 --   - A window carried onto a floating workspace floats; carried onto a tiled one, it
 --     tiles again. One opening beside a maximised window brings that back to its size.
---   - Every floating window, on any workspace, has a titlebar: close, maximise, tile and
+--   - Every floating window, on any workspace, has a titlebar: close, maximise and
 --     minimise. Apps that draw their own titlebar (Chrome, GTK/GNOME, COSMIC, Electron,
 --     Tauri) keep theirs, detected from what each window asks Hyprland for. The bars are
 --     hyprbars, built for the installed Hyprland by `archelon-titlebars`; until that is
@@ -56,7 +56,7 @@ M.FIT_GAP = 8
 -- Which windows get Archelon's bar is detected (archelon-titlebars). For an app it gets
 -- wrong, add a Lua pattern on its class from user/local.lua (it then never gets a bar):
 --   table.insert(require("user.classic").OWN_TITLEBARS, "^my%.app$")
-M.OWN_TITLEBARS = { "^org%.archelon%.Files$" }   -- Files draws its own header
+M.OWN_TITLEBARS = {}
 -- Never floated by a workspace, nor given its opening size: the shell and apps that float
 -- by their own rule (user/rules.lua). Hyprland regexes.
 M.OWN_FLOAT = { "org\\.quickshell", "archelon.*", "org\\.pulseaudio\\.pavucontrol" }
@@ -473,7 +473,7 @@ local function palette()
 end
 
 -- The bar: one quiet strip in the window's own colour, the title centred, and the
--- buttons as thin icons (close, maximise, tile, minimise from the right). Pointing at
+-- buttons as thin icons (close, maximise, minimise from the right). Pointing at
 -- one lays a soft round highlight under it; close turns red (archelon-titlebars).
 -- Glyphs: the window icons in the Nerd Font (Codicons), which every install has.
 M.ICONS = { close = "\u{eab8}", maximize = "\u{eab9}", tile = "\u{eb56}", minimize = "\u{eaba}" }
@@ -525,11 +525,11 @@ local function style_bars()
       hl.plugin.hyprbars.add_button({ bg_color = "rgba(00000000)", fg_color = "rgb(" .. c.quiet .. ")",
         size = 26, icon = icon, action = action })
     end
-    -- Right to left: close, maximise, tile, minimise. A tiled window has no bar, so the
-    -- way back to floating is Super + T (or the workspace, Super + L).
+    -- Right to left: close, maximise, minimise, the three every desktop has. No tile
+    -- button: a tiled window has no bar, so one tiled from its bar lost the bar and the
+    -- way back with it. Tiling is Super + T (this window) or Super + L (the workspace).
     button(M.ICONS.close, [[hyprctl dispatch 'hl.dsp.window.close()']])
     button(M.ICONS.maximize, maximize)
-    button(M.ICONS.tile, [[hyprctl eval 'require("user.classic").tile_window()']])
     button(M.ICONS.minimize, [[hyprctl eval 'require("user.classic").minimize()']])
   end
 end
@@ -546,6 +546,10 @@ function M.own_titlebar_rule()
     pcall(hl.window_rule, { name = "classic-own-titlebar-" .. i, match = { class = re }, ["hyprbars:no_bar"] = true })
   end
   pcall(hl.window_rule, { name = "classic-no-bar-shell", match = { class = "^(org\\.quickshell|archelon.*)$" }, ["hyprbars:no_bar"] = true })
+  -- Except Settings: a window like any app's (it asks Hyprland for its decorations), with
+  -- nothing of its own to move, maximise or close it by. A later rule wins.
+  pcall(hl.window_rule, { name = "classic-bar-settings", match = { class = "^archelon\\.shell$", title = "^Settings$", float = true },
+    ["hyprbars:no_bar"] = false })
 end
 
 -- The load runs apart from Hyprland, so a config reload, a mode change and a finished
@@ -610,7 +614,8 @@ function M.restore(address)
   hl.dispatch(hl.dsp.window.bring_to_top())
 end
 
--- The titlebar's tile button: this window tiles, even on a floating workspace.
+-- This window tiles, even on a floating workspace. (The titlebar's tile button did this;
+-- a bar from before it went, still in a running session, can call it.)
 function M.tile_window(w)
   w = w or hl.get_active_window()
   if not w or not w.floating then return end
@@ -670,13 +675,21 @@ function M.assist(address, zone)
 end
 
 -- Switching ---------------------------------------------------------------------------
--- Apps' own maximise requests reach Hyprland only from floating windows: a tiled window's
--- size is the layout's. (user/rules.lua's rule ignores them everywhere; this replaces it.)
+-- Apps' own maximise requests reach Hyprland from every window, floating or tiled: a
+-- double-click on an app's own titlebar (Chrome, Electron, GTK) maximises it, and the
+-- next one gives it back its size, like Archelon's own bar. Hyprland tells every app it
+-- is maximised already (so none draws shadows), so apps ask to unmaximise as often as to
+-- maximise; Hyprland takes either as "toggle". Ignoring them left the app redrawn as
+-- restored, drawn in from its edges, at the same size. A rule can't ignore them for tiled
+-- windows only: suppress_event is read once, when a window opens, and stays with it.
+-- (user/rules.lua's rule ignores them everywhere; this turns it off.)
 M.suppress_maximize = (package.loaded["user.rules"] or {}).suppress_maximize
 local function maximize_rules()
   local sup = M.suppress_maximize
   if sup then pcall(sup.set_enabled, sup, false) end
-  pcall(hl.window_rule, { name = "classic-tiled-no-maximize", match = { float = false }, suppress_event = "maximize" })
+  -- What earlier versions added, still in a session that reloads into this one.
+  pcall(hl.window_rule, { name = "classic-tiled-no-maximize", match = { float = false },
+    suppress_event = "maximize", enabled = false })
 end
 
 -- After any change of mode: rules, windows, bars, the shell.

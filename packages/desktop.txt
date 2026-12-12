@@ -16,16 +16,16 @@ qt6-multimedia
 greetd
 greetd-tuigreet
 
-foot                   # the terminal: draws on the CPU, so it needs no OpenGL (fast in VMs too)
-ghostty                # the terminal with a graphics card (needs OpenGL 4.3); foot otherwise (archelon-terminal)
+ghostty                # the terminal (OpenGL 4.3; from the CPU in VMs, archelon-terminal)
 zsh                    # your shell (/usr/share/archelon/zshrc)
 zsh-completions
 zsh-autosuggestions
 zsh-syntax-highlighting
 starship               # the prompt (~/.config/starship.toml)
-udisks2                # Files: drives (open, unmount, eject)
-poppler                # Files: PDF thumbnails (pdftoppm)
-ffmpegthumbnailer      # Files: video thumbnails
+cosmic-files           # shown as "File Manager"
+udisks2                # drives (open, unmount, eject)
+poppler                # the file picker's PDF thumbnails (pdftoppm, through files-op)
+ffmpegthumbnailer      # video thumbnails (the file picker, COSMIC Files)
 gvfs
 file-roller
 fastfetch

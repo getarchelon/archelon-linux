@@ -298,7 +298,7 @@ theme = {
     },
     "radius": 0.2,
 }
-for i in range(16):   # the terminal's colours, as foot's
+for i in range(16):   # the terminal's 16 colours, as the theme gives them
     v = dank16.get(f"color{i}", {})
     v = v.get(mode) or v.get("default") if isinstance(v, dict) else None
     if isinstance(v, str) and v.startswith("#"):

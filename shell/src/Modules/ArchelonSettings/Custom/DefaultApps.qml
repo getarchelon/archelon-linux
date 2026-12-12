@@ -82,9 +82,9 @@ Column {
         const cmd = e && e.command && e.command.length ? String(e.command[0]).split("/").pop() : "";
         if (!cmd)
             return;
-        // foot or Ghostty: archelon-terminal's choice (~/.config/archelon/terminal), which
-        // Super + Return and every "run in a terminal" use. Another terminal: the shell
-        // starts that one for terminal apps.
+        // Ghostty (or foot, if you installed it): archelon-terminal's choice
+        // (~/.config/archelon/terminal), which Super + Return and every "run in a terminal"
+        // use. Another terminal: the shell starts that one for terminal apps.
         const own = cmd === "foot" || cmd === "ghostty";
         SessionData.set("terminalOverride", own ? "" : cmd);
         if (own)

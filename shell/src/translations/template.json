@@ -24654,11 +24654,11 @@
     "comment": ""
   },
   {
-    "term": "tmux, zellij, and herdr sessions",
+    "term": "tmux and zellij sessions",
     "translation": "",
-    "context": "tmux, zellij, and herdr sessions",
+    "context": "tmux and zellij sessions",
     "reference": "",
-    "comment": "settings page description for terminal multiplexer sessions; tmux, zellij, and herdr are product names"
+    "comment": "settings page description for terminal multiplexer sessions; tmux and zellij are product names"
   },
   {
     "term": "unmaintained",
