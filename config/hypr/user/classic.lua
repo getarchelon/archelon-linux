@@ -546,6 +546,10 @@ function M.own_titlebar_rule()
     pcall(hl.window_rule, { name = "classic-own-titlebar-" .. i, match = { class = re }, ["hyprbars:no_bar"] = true })
   end
   pcall(hl.window_rule, { name = "classic-no-bar-shell", match = { class = "^(org\\.quickshell|archelon.*)$" }, ["hyprbars:no_bar"] = true })
+  -- Except Settings: a window like any app's (it asks Hyprland for its decorations), with
+  -- nothing of its own to move, maximise or close it by. A later rule wins.
+  pcall(hl.window_rule, { name = "classic-bar-settings", match = { class = "^archelon\\.shell$", title = "^Settings$", float = true },
+    ["hyprbars:no_bar"] = false })
 end
 
 -- The load runs apart from Hyprland, so a config reload, a mode change and a finished
