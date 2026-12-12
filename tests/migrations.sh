@@ -787,8 +787,10 @@ rm -rf "$HOME/.claude"
 echo "== 1796253918-trust-the-drivers"
 N=1796253918-trust-the-drivers
 expect "is a system migration" "$(migration_scope $N)" system
+# (The one modprobe.d file blocks unused network protocols and filesystems: hardening, no driver.)
 expect "Archelon ships no driver tuning" \
-  "$(ls "$ARCHELON_ROOT/system/etc/modprobe.d" "$ARCHELON_ROOT/system/etc/udev/rules.d" "$ARCHELON_ROOT/hardware" 2>/dev/null | wc -l)" 0
+  "$(find "$ARCHELON_ROOT/system/etc/modprobe.d" "$ARCHELON_ROOT/system/etc/udev/rules.d" "$ARCHELON_ROOT/hardware" \
+     -mindepth 1 ! -name 30-archelon-hardening.conf 2>/dev/null | wc -l)" 0
 nn=$TMP/nn
 mkdir -p "$nn/bin" "$nn/lib" "$nn/etc/modprobe.d" "$nn/etc/udev/rules.d" "$nn/etc/sysctl.d" \
   "$nn/etc/systemd/system/nvidia-powerd.service.d" "$nn/etc/systemd/system/bluetooth.service.d"

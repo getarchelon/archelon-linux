@@ -71,12 +71,16 @@ setup_display_manager() {
 setup_hardening() {
   install_root_file system/etc/sysctl.d/30-archelon-hardening.conf /etc/sysctl.d/30-archelon-hardening.conf
   [[ $DRY_RUN = 1 ]] || as_root sysctl -q -p /etc/sysctl.d/30-archelon-hardening.conf || true
+  install_root_file system/etc/modprobe.d/30-archelon-hardening.conf /etc/modprobe.d/30-archelon-hardening.conf
+  install_root_file system/etc/NetworkManager/conf.d/30-archelon-privacy.conf \
+    /etc/NetworkManager/conf.d/30-archelon-privacy.conf
+  install_root_file system/usr/local/bin/archelon-security /usr/local/bin/archelon-security 755
   install_root_file system/usr/local/bin/archelon-secureboot /usr/local/bin/archelon-secureboot 755
   install_root_file system/usr/local/bin/archelon-fingerprint /usr/local/bin/archelon-fingerprint 755
   install_root_file system/usr/local/lib/archelon/fingerprint-skip /usr/local/lib/archelon/fingerprint-skip 755
   install_root_file system/usr/share/archelon/fingerprint-unreliable /usr/share/archelon/fingerprint-unreliable
   enable_units apparmor.service fwupd-refresh.timer
-  info "hardening: kernel settings, AppArmor, firmware updates checked"
+  info "hardening: kernel settings, unused protocols blocked, Wi-Fi privacy, AppArmor, firmware updates checked"
 }
 
 setup_firewall() {

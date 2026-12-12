@@ -484,8 +484,10 @@ var SECTIONS = [
     // ── Privacy & Security ─────────────────────────────────────────────────────────────
     {
         id: "security", title: "Privacy & Security", icon: "shield",
-        blurb: "Firewall, Secure Boot, clipboard history and screen time",
+        blurb: "Security check, firewall, Secure Boot, clipboard history and screen time",
         rows: [
+            { group: "Security check" },
+            { custom: "SecurityCheck", keywords: ["security", "hardening", "encryption", "privacy", "wifi mac", "screen lock", "audit"] },
             { group: "Firewall" },
             { custom: "Firewall", keywords: ["ufw", "ports", "incoming", "network security"] },
             { group: "Secure Boot" },

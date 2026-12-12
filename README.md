@@ -1,4 +1,4 @@
-<p align="center"><img src="branding/logo/logo.svg" width="96" alt="Archelon logo: a pixel-art sea turtle with a red keel"></p>
+<p align="center"><img src="branding/logo/logo.svg" width="154" alt="Archelon logo: a pixel-art sea turtle swimming side on, its shell rimmed in red"></p>
 
 <h1 align="center">Archelon</h1>
 <p align="center"><b>Customisable and opinionated agentic Linux on Hyprland.</b></p>
@@ -42,7 +42,7 @@ colour, with close, maximise, tile and minimise as thin icons that light up unde
 pointer. Drag one to an edge for half the screen, to a corner for a quarter, or to the
 top to maximise; Snap Assist offers your other windows for the space left.
 
-<p align="center"><img src="docs/screenshots/floating.png" alt="The same windows floating, each with a slim titlebar, on the Classic desktop" width="860"></p>
+<p align="center"><img src="docs/screenshots/floating.png" alt="Files floating with its slim titlebar on the Classic desktop, the Dock below" width="860"></p>
 
 **Super+Space** is one search for everything: apps, open windows, files, settings and
 Archelon's own actions, with instant answers. Type `apps ` to browse everything installed,
@@ -192,8 +192,11 @@ archelon-theme light        # or dark, toggle
 
 <p align="center"><img src="docs/screenshots/themes.png" alt="The same desktop in four themes, each with its own wallpaper: ocean, crimson, violet and white" width="860"></p>
 
-40 wallpapers come with it: silk ribbons, dunes, pixel-art mountains and cities, and anime
-scenes. Each one leads with a colour, so picking a theme picks a wallpaper to match.
+16 wallpapers come with it, all Archelon's own: the signature turtle over a field of shell
+plates, and a prehistoric sea in every theme colour, the giant turtle swimming in three of
+them. Each one leads with a colour, so picking a theme picks a wallpaper to match.
+
+<p align="center"><img src="branding/wallpapers/archelon-signature.png" alt="The signature wallpaper: the pixel turtle swimming side on over a faint field of shell plates, a thin red line below it" width="860"></p>
 
 ## A quiet boot
 
@@ -326,7 +329,16 @@ of its own for one that only changes files outside home. `tests/migrations.sh` r
 - **Rollback:** snapshots before changes, on USB installs (see [Updating](#updating)).
 - **Hardening:** kernel settings that cost a desktop nothing (kernel addresses hidden, no
   kexec, unprivileged BPF off, no ICMP redirects; `/etc/sysctl.d/30-archelon-hardening.conf`),
-  and AppArmor on, with the profiles Arch ships.
+  network protocols and filesystems a desktop never uses blocked from loading, and
+  AppArmor on, with the profiles Arch ships.
+- **Wi-Fi privacy:** each network sees its own made-up hardware address (the same each
+  time you join it), scans use random ones, and IPv6 goes out from temporary addresses.
+- **Screen lock:** after 10 minutes away (5 on battery) and before sleep; Settings › Power
+  changes it.
+- **Security Check:** `archelon-security` (Security Check in the launcher, and at the top
+  of Settings › Privacy & Security) lists what
+  protects this computer (disk encryption, Secure Boot, firewall, AppArmor, Wi-Fi
+  privacy, the SSH server, the screen lock, updates) and the command that fixes the rest.
 - **Secure Boot with your own keys:** `archelon-secureboot` walks you through it: it
   signs the boot loader and unified kernel images (kernel, initramfs and command line
   together, so the part that asks for the disk password can't be swapped), and puts your

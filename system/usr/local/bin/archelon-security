@@ -1,0 +1,149 @@
+#!/usr/bin/env bash
+# How well this computer is protected, in one list: each line ok, or what to do.
+#
+#   archelon-security          the list (no password needed)
+#   archelon-security --json   the same, for scripts and the shell
+#
+# Checks: disk encryption, Secure Boot, the firewall, AppArmor, Archelon's kernel
+# settings, Wi-Fi privacy, the SSH server, the screen lock, and pending updates.
+# It only reads; each line names the command that fixes it.
+set -Euo pipefail
+
+usage() { sed -n '2,/^set -E/{/^set/d;s/^# \{0,1\}//;p}' "$0"; }
+json=0
+case ${1:-} in
+  -h|--help) usage; exit 0 ;;
+  --json) json=1 ;;
+  "") ;;
+  *) usage >&2; exit 2 ;;
+esac
+
+rows=()   # "state<TAB>name<TAB>detail": state ok, warn or off
+add() { rows+=("$1"$'\t'"$2"$'\t'"$3"); }
+has() { command -v "$1" >/dev/null 2>&1; }
+
+# Disk encryption: the root filesystem sits on a LUKS (dm-crypt) device.
+root_src=$(findmnt -no SOURCE / 2>/dev/null | sed 's/\[.*//')
+if [[ -n $root_src ]] && grep -qx crypt <<<"$(lsblk -sno TYPE "$root_src" 2>/dev/null)"; then
+  add ok "Disk encryption" "the system disk is encrypted (LUKS)"
+else
+  add warn "Disk encryption" "the system disk isn't encrypted: reinstall from the USB stick with encryption to protect a lost laptop"
+fi
+
+# Secure Boot.
+sb=$(find /sys/firmware/efi/efivars -maxdepth 1 -name 'SecureBoot-8be4df61-*' 2>/dev/null | head -n 1)
+if [[ ! -d /sys/firmware/efi ]]; then
+  add off "Secure Boot" "not available (the computer started in legacy BIOS mode)"
+elif [[ -n $sb && $(od -An -t u1 -j 4 -N 1 "$sb" 2>/dev/null | tr -d ' ') = 1 ]]; then
+  add ok "Secure Boot" "on: only signed boot files start"
+else
+  add warn "Secure Boot" "off: archelon-secureboot shows the next step"
+fi
+
+# Firewall: ufw's own state needs root; its unit and config say enough without it.
+if ! has ufw; then
+  add warn "Firewall" "ufw isn't installed: pkexec pacman -S ufw, then pkexec ufw enable"
+elif systemctl is-active -q ufw.service && grep -qs '^ENABLED=yes' /etc/ufw/ufw.conf; then
+  add ok "Firewall" "on: incoming blocked unless you opened a port (pkexec ufw status)"
+else
+  add warn "Firewall" "off: pkexec ufw enable"
+fi
+
+# AppArmor: loaded by the kernel, and its profiles in place.
+if [[ $(cat /sys/module/apparmor/parameters/enabled 2>/dev/null) = Y ]] && systemctl is-active -q apparmor.service; then
+  add ok "AppArmor" "on, with Arch's profiles"
+else
+  add warn "AppArmor" "off: archelon-update turns it on (it needs a restart)"
+fi
+
+# Archelon's kernel settings (one of them stands for the file).
+if [[ -f /etc/sysctl.d/30-archelon-hardening.conf && $(sysctl -n kernel.kptr_restrict 2>/dev/null) = 2 ]]; then
+  if [[ -f /etc/modprobe.d/30-archelon-hardening.conf ]]; then
+    add ok "Kernel hardening" "kernel settings and unused network protocols blocked"
+  else
+    add warn "Kernel hardening" "kernel settings on; unused protocols not blocked yet: archelon-update"
+  fi
+else
+  add warn "Kernel hardening" "not applied: archelon-update"
+fi
+
+# Wi-Fi privacy (only where NetworkManager runs).
+if systemctl is-active -q NetworkManager.service; then
+  if [[ -f /etc/NetworkManager/conf.d/30-archelon-privacy.conf ]]; then
+    add ok "Wi-Fi privacy" "each network sees its own made-up hardware address"
+  else
+    add warn "Wi-Fi privacy" "networks see the card's real address: archelon-update"
+  fi
+fi
+
+# SSH server: off is best on a laptop; on, keys only.
+if systemctl is-active -q sshd.service || systemctl is-enabled -q sshd.service 2>/dev/null || systemctl is-active -q sshd.socket; then
+  pw=$(sshd -T 2>/dev/null | awk '$1 == "passwordauthentication" {print $2}')
+  if [[ $pw = no ]]; then
+    add ok "SSH server" "on, keys only"
+  else
+    add warn "SSH server" "on and accepting passwords: use keys, or turn it off (pkexec systemctl disable --now sshd)"
+  fi
+else
+  add ok "SSH server" "off"
+fi
+
+# The screen locks itself (Archelon Shell's settings).
+settings=${XDG_CONFIG_HOME:-$HOME/.config}/dms/settings.json
+# Unset keys take Archelon's defaults (shell/src/Common/settings/SettingsSpec.js): 10
+# minutes plugged in, 5 on battery, and locked before sleep.
+lock=$(python3 -c '
+import json, sys
+try:
+    s = json.load(open(sys.argv[1]))
+except FileNotFoundError:
+    s = {}
+except Exception:
+    sys.exit()
+idle = (s.get("acLockTimeout", 600) or 0) or (s.get("batteryLockTimeout", 300) or 0)
+print("idle" if idle else "never", "sleep" if s.get("lockBeforeSuspend", True) else "awake")
+' "$settings" 2>/dev/null || true)
+case $lock in
+  "idle sleep")  add ok "Screen lock" "locks when you're away and before sleep" ;;
+  "idle awake")  add warn "Screen lock" "wakes from sleep unlocked: Settings › Power › Lock before sleep" ;;
+  never*)        add warn "Screen lock" "never locks by itself: Settings › Power › Lock after" ;;
+  *)             add off "Screen lock" "Archelon Shell's settings couldn't be read" ;;
+esac
+
+# Pending updates: checkupdates (pacman-contrib) reads a copy of the database, so it
+# needs no root and never half-updates the system.
+if has checkupdates; then
+  n=$(checkupdates 2>/dev/null | wc -l)
+  if ((n == 0)); then
+    add ok "Updates" "up to date"
+  else
+    add warn "Updates" "$n package update(s) waiting: archelon-update"
+  fi
+else
+  add off "Updates" "can't check (pacman-contrib isn't installed)"
+fi
+
+if ((json)); then
+  printf '%s\n' "${rows[@]}" | python3 -c '
+import json, sys
+out = []
+for line in sys.stdin.read().splitlines():
+    state, name, detail = line.split("\t", 2)
+    out.append({"name": name, "state": state, "detail": detail})
+print(json.dumps(out, indent=1))'
+  exit 0
+fi
+
+warns=0
+for r in "${rows[@]}"; do
+  IFS=$'\t' read -r state name detail <<<"$r"
+  case $state in
+    ok)   mark=$'\e[32m✓\e[0m' ;;
+    warn) mark=$'\e[33m!\e[0m'; warns=$((warns + 1)) ;;
+    *)    mark=$'\e[2m-\e[0m' ;;
+  esac
+  [[ -t 1 ]] || mark=${state}
+  printf '  %s  %-18s %s\n' "$mark" "$name" "$detail"
+done
+echo
+if ((warns)); then echo "  $warns to look at."; else echo "  All good."; fi

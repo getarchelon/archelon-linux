@@ -7,12 +7,15 @@ of a turtle's shell where a pattern is wanted.
 Writes archelon-*.png at 2560x1600 next to this script, then run make-index.py so
 archelon-theme can match them to themes. Everything is drawn from code: no source art.
 """
+import sys
 from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent / "logo"))
+import generate as mark  # noqa: E402  the logo's pixel grid and palette
 W, H = 2560, 1600
 RED = np.array([210, 20, 44], float)
 INK = np.array([12, 12, 14], float)
@@ -76,15 +79,16 @@ def red_line(img, y, x0, x1, thickness=3, glow=26):
     return img * (1 - a) + RED * a
 
 
-def logo(img, cx, cy, scale, alpha=1.0):
-    """Paste the pixel logo (branding/logo/logo-512.png) centred at cx, cy."""
-    lg = Image.open(HERE.parent / "logo" / "logo-512.png").convert("RGBA")
-    lg = lg.resize((int(lg.width * scale), int(lg.height * scale)), Image.NEAREST)
-    a = np.array(lg, float)
-    x0, y0 = int(cx - lg.width / 2), int(cy - lg.height / 2)
-    sl = img[y0:y0 + lg.height, x0:x0 + lg.width]
-    al = a[..., 3:4] / 255 * alpha
-    sl[:] = sl * (1 - al) + a[..., :3] * al
+def logo(img, cx, cy, px, alpha=1.0):
+    """Paint the pixel logo (the grid in branding/logo/generate.py) centred at cx, cy,
+    `px` screen pixels per logo pixel, so every pixel is the same size."""
+    g, pal = mark.draw(), mark.PAL
+    x0, y0 = int(cx - len(g[0]) * px / 2), int(cy - len(g) * px / 2)
+    for y, row in enumerate(g):
+        for x, c in enumerate(row):
+            if c in pal:
+                sl = img[y0 + y * px:y0 + (y + 1) * px, x0 + x * px:x0 + (x + 1) * px]
+                sl[:] = sl * (1 - alpha) + np.array(pal[c], float) * alpha
     return img
 
 
@@ -95,7 +99,7 @@ fade = np.clip(1 - np.abs(np.linspace(-1, 1, H)) * 1.15, 0, 1) ** 1.5
 xfade = np.clip(1 - np.abs(np.linspace(-1, 1, W)) * 1.25, 0, 1) ** 1.2
 img = plates(img, 0, W, 0, H, 92, np.array([70, 70, 78], float), 0.5, fade=fade[:, None] * xfade[None, :])
 img = red_line(img, int(H * 0.66), int(W * 0.5 - 180), int(W * 0.5 + 180), 3, 22)
-img = logo(img, W / 2, H * 0.47, 0.42)
+img = logo(img, W / 2, H * 0.5, 14)
 save(grain(img), "archelon-signature.png")
 
 # 2. Carapace: near black, shell plates rising at the right edge, one of them red.
@@ -143,7 +147,7 @@ save(grain(img), "archelon-tide.png")
 img = base((20, 20, 22), (9, 9, 10))
 fade = np.clip(1 - np.abs(np.linspace(-1, 1, H)) * 1.15, 0, 1) ** 1.5
 img = plates(img, 0, W, 0, H, 92, np.array([80, 80, 84], float), 0.5, fade=fade[:, None] * xfade[None, :])
-img = logo(img, W / 2, H * 0.47, 0.42)
+img = logo(img, W / 2, H * 0.5, 14)
 g = img.mean(axis=2, keepdims=True)
 img = np.repeat(g, 3, axis=2)
 save(grain(img), "archelon-mono-signature.png")
