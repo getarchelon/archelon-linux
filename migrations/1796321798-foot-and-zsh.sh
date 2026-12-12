@@ -17,7 +17,8 @@ declare -F install_terminal_files >/dev/null || source "$ARCHELON_ROOT/lib/termi
 
 if has_cmd pacman; then
   need=()
-  for p in foot zsh zsh-completions zsh-autosuggestions zsh-syntax-highlighting starship; do
+  # foot no longer: Ghostty is the terminal again (1797200000-ghostty-only).
+  for p in zsh zsh-completions zsh-autosuggestions zsh-syntax-highlighting starship; do
     pacman -Q "$p" >/dev/null 2>&1 || need+=("$p")
   done
   ((${#need[@]} == 0)) || as_root pacman -S --needed --noconfirm "${need[@]}"

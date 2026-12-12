@@ -11,15 +11,16 @@
 #
 # No command: a terminal with your shell.
 #
-# Which terminal: Ghostty on a machine with a real graphics card (Intel, AMD, NVIDIA),
-# foot otherwise: Ghostty needs OpenGL 4.3, which virtual machines' GPUs (virtio, VMware,
-# QEMU's) and the plain framebuffer don't have, and foot draws on the CPU. Your own
-# choice wins: ARCHELON_TERMINAL=foot|ghostty in the environment, or that word in
-# ~/.config/archelon/terminal.
+# The terminal is Ghostty. It needs OpenGL 4.3: a real graphics card (Intel, AMD, NVIDIA)
+# has it. Virtual machines' GPUs (virtio, VMware, QEMU's) and the plain framebuffer don't,
+# so there Ghostty draws with Mesa's software renderer (llvmpipe, OpenGL 4.5 on the CPU):
+# fine for typing and Neovim, heavier on the CPU when a lot of output scrolls by.
+# foot, if you installed it yourself, when you chose it: ARCHELON_TERMINAL=foot in the
+# environment, or foot in ~/.config/archelon/terminal.
 set -eu
 
-# A real graphics card: Ghostty can draw. Only the drivers' names are read (sysfs links),
-# which never wakes a sleeping NVIDIA card.
+# A real graphics card: Ghostty can draw on it. Only the drivers' names are read (sysfs
+# links), which never wakes a sleeping NVIDIA card.
 gpu() {
   for d in /sys/class/drm/card[0-9]*/device/driver; do
     [ -e "$d" ] || continue
@@ -35,12 +36,15 @@ choose() {
   if [ -z "$choice" ] && [ -r "${XDG_CONFIG_HOME:-$HOME/.config}/archelon/terminal" ]; then
     choice=$(tr -d '[:space:]' < "${XDG_CONFIG_HOME:-$HOME/.config}/archelon/terminal")
   fi
-  case $choice in
-    foot|ghostty) command -v "$choice" >/dev/null 2>&1 && { echo "$choice"; return; } ;;
-  esac
-  if command -v ghostty >/dev/null 2>&1 && gpu; then echo ghostty; else echo foot; fi
+  if [ "$choice" = foot ] && command -v foot >/dev/null 2>&1; then echo foot; return; fi
+  echo ghostty
 }
 term=$(choose)
+
+# No graphics card: OpenGL from the CPU, unless you set a renderer yourself.
+if [ "$term" = ghostty ] && [ -z "${LIBGL_ALWAYS_SOFTWARE:-}${GALLIUM_DRIVER:-}" ] && ! gpu; then
+  export LIBGL_ALWAYS_SOFTWARE=1
+fi
 
 title="" hold=0
 while [ $# -gt 0 ]; do
@@ -58,7 +62,7 @@ done
 
 if [ "$hold" = 1 ]; then
   [ $# -gt 0 ] || set -- "${SHELL:-/bin/sh}"
-  # foot's own --hold leaves a window that only the mouse or Super + Q closes.
+  # Not the terminal's own hold: that leaves a window only the mouse or Super + Q closes.
   # shellcheck disable=SC2016  # expanded by the inner shell
   set -- sh -c '"$@" && s=0 || s=$?
 if [ "$s" = 0 ]; then printf "\n\033[2mDone. Press Enter to close.\033[0m"
@@ -75,7 +79,7 @@ case $term in
     fi
     [ $# -gt 0 ] && exec ghostty -e "$@"
     exec ghostty ;;
-  *)
+  foot)
     if [ -n "$title" ]; then exec foot --title="$title" -- "$@"; fi
     exec foot -- "$@" ;;
 esac
