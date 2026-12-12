@@ -1541,6 +1541,60 @@ chmod +x "$TMP/bin/xdg-mime"
 )
 rm -f "$TMP/bin/xdg-mime" "$TMP/mime" "$VARS" "$SESSION"; export MIGRATIONS_DIR=$PREV_MIG
 
+echo "== 1797081000-app-maximize-requests"
+W=1797081000-app-maximize-requests
+PREV_MIG=$MIGRATIONS_DIR; export MIGRATIONS_DIR=$ARCHELON_ROOT/migrations
+CL=$XDG_CONFIG_HOME/hypr/user/classic.lua
+mkdir -p "${CL%/*}"
+# The classic.lua before: tiled windows' maximise requests ignored.
+python3 - "$ARCHELON_ROOT/config/hypr/user/classic.lua" "$CL" <<'PY'
+import sys
+s = open(sys.argv[1]).read()
+a = s.index("-- Apps' own maximise requests reach Hyprland"); b = s.index("M.suppress_maximize = ")
+s = s[:a] + ("-- Apps' own maximise requests reach Hyprland only from floating windows: a tiled window's\n"
+             "-- size is the layout's. (user/rules.lua's rule ignores them everywhere; this replaces it.)\n") + s[b:]
+s = s.replace('''  -- What earlier versions added, still in a session that reloads into this one.
+  pcall(hl.window_rule, { name = "classic-tiled-no-maximize", match = { float = false },
+    suppress_event = "maximize", enabled = false })
+''', '''  pcall(hl.window_rule, { name = "classic-tiled-no-maximize", match = { float = false }, suppress_event = "maximize" })
+''')
+open(sys.argv[2], "w").write(s)
+PY
+migrate
+expect "maximise requests answered for tiled windows too: the repo's classic.lua" \
+  "$MIGRATION_STATUS $(cmp -s "$CL" "$ARCHELON_ROOT/config/hypr/user/classic.lua" && echo same)" "0 same"
+migrate
+expect "second run: nothing changes" "$(cmp -s "$CL" "$ARCHELON_ROOT/config/hypr/user/classic.lua" && echo same)" "same"
+printf -- '-- mine\nclassic-tiled-no-maximize\n' > "$CL"
+migrate
+expect "a classic.lua without that line: left alone" "$MIGRATION_STATUS $(head -1 "$CL")" "0 -- mine"
+rm -f "$CL"; export MIGRATIONS_DIR=$PREV_MIG
+
+echo "== 1797081100-no-tile-button"
+W=1797081100-no-tile-button
+PREV_MIG=$MIGRATIONS_DIR; export MIGRATIONS_DIR=$ARCHELON_ROOT/migrations
+CL=$XDG_CONFIG_HOME/hypr/user/classic.lua
+mkdir -p "${CL%/*}"
+git -C "$ARCHELON_ROOT" show HEAD~1:config/hypr/user/classic.lua > "$CL" 2>/dev/null
+if ! grep -q 'button(M.ICONS.tile,' "$CL"; then   # no history here: put the button back
+  python3 - "$ARCHELON_ROOT/config/hypr/user/classic.lua" "$CL" <<'PY'
+import sys
+s = open(sys.argv[1]).read()
+s = s.replace('''    button(M.ICONS.minimize,''', '''    button(M.ICONS.tile, [[hyprctl eval 'require("user.classic").tile_window()']])
+    button(M.ICONS.minimize,''')
+open(sys.argv[2], "w").write(s)
+PY
+fi
+migrate
+expect "the tile button is gone" "$MIGRATION_STATUS $(grep -c 'button(M.ICONS' "$CL") $(grep -c 'ICONS.tile,' "$CL")" "0 3 0"
+cp "$CL" "$TMP/classic.once"
+migrate
+expect "second run: nothing changes" "$(cmp -s "$CL" "$TMP/classic.once" && echo same)" "same"
+printf -- '-- mine\n' > "$CL"
+migrate
+expect "a classic.lua without the button: left alone" "$MIGRATION_STATUS $(head -1 "$CL")" "0 -- mine"
+rm -f "$CL" "$TMP/classic.once"; export MIGRATIONS_DIR=$PREV_MIG
+
 echo "== every repo migration is safe to run twice"
 # Each on a home set up like the installer's (the repo's config/), with root steps only
 # logged and the desktop's commands stubbed: the second run must succeed and change nothing.

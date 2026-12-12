@@ -38,7 +38,7 @@ Everything follows one accent colour, so `archelon-theme crimson` turns every bl
 
 Windows tile by default. **Super+Shift+K** makes every workspace float instead (Super+L
 just the one in front): each window keeps its place and gets a slim titlebar in its own
-colour, with close, maximise, tile and minimise as thin icons that light up under the
+colour, with close, maximise and minimise as thin icons that light up under the
 pointer. Drag one to an edge for half the screen, to a corner for a quarter, or to the
 top to maximise; Snap Assist offers your other windows for the space left.
 
