@@ -37,7 +37,7 @@ Singleton {
     property int _nextWatch: 1
     property int _watchCount: 0
 
-    // files-op: Archelon Files' helper. ARCHELON_FILES_OP names another (a checkout's).
+    // files-op: the file browser's helper. ARCHELON_FILES_OP names another (a checkout's).
     readonly property string opPath: Quickshell.env("ARCHELON_FILES_OP") || "/usr/local/lib/archelon/files-op"
     property bool opAvailable: false
     readonly property var _thumbExts: ["pdf", "mp4", "mkv", "webm", "mov", "avi", "m4v", "wmv", "flv", "mpg", "mpeg", "ogv"]

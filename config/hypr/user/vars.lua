@@ -2,7 +2,7 @@
 return {
   mod         = "SUPER",
   terminal    = "archelon-terminal",   -- Ghostty (archelon-terminal)
-  fileManager = "archelon-files",
+  fileManager = "cosmic-files",
   -- The default browser (Chrome; Chromium on ARM; whichever you make the default).
   browser     = 'gtk-launch "$(xdg-settings get default-web-browser)"',
 }

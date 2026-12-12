@@ -23,8 +23,9 @@ install_user_config() {
   link_agent_guides
   init_agent_statusline
   use_zsh
-  # Folders open in Archelon Files.
-  files_default_for_folders
+  # Folders open in the File Manager (COSMIC Files).
+  [[ $DRY_RUN = 0 ]] && has_cmd xdg-mime \
+    && run xdg-mime default com.system76.CosmicFiles.desktop inode/directory
   ok "$( ((n)) && echo "$n config files" || echo "config up to date" ) · theme: launcher > Theme"
 
   if [[ $DRY_RUN = 0 && -n ${HYPRLAND_INSTANCE_SIGNATURE:-} ]]; then

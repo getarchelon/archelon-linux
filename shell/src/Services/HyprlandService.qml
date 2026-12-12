@@ -197,13 +197,7 @@ Singleton {
         });
     }
 
-    // Archelon Files (and any other app built from the shell's parts) shares its services but
-    // never writes the shell's Hyprland config: the shell does.
-    readonly property bool guest: Quickshell.env("ARCHELON_SHELL_GUEST") === "1"
-
     function canWriteLuaConfig(name) {
-        if (guest)
-            return false;
         if (luaConfigActive)
             return true;
         if (CompositorService.isHyprland && !luaConfigStatusReady && !luaConfigStatusLoading)
@@ -431,10 +425,6 @@ Singleton {
     }
 
     function reloadConfig(callback) {
-        if (guest) {
-            callback?.(false);
-            return;
-        }
         if (callback)
             _reloadCallbacks.push(callback);
         Proc.runCommand("hyprctl-reload", ["hyprctl", "reload"], (output, exitCode) => {

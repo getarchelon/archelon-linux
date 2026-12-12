@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The work behind Archelon Files (system/usr/local/lib/archelon/files-op): copy, move and
+# The work behind the shell's file browser (system/usr/local/lib/archelon/files-op): copy, move and
 # their clashes, the trash and putting things back, archives, search and watching a
 # folder. Nothing outside a temp folder is touched (the trash is the temp home's).
 # Run: tests/files-op.sh
@@ -413,34 +413,6 @@ if [[ $(uname) == Linux ]]; then
   exec 7>&-; wait "$wpid" 2>/dev/null
   expect "ends when the app goes (bad lines didn't stop it before)" "$?" "0"
   exec 8<&-
-fi
-
-echo "== archelon-files"
-# quickshell is a stand-in: Files "runs", and each ipc call is written down.
-mkdir -p "$TMP/qs/bin" "$TMP/qs/ui"; touch "$TMP/qs/ui/files.qml"
-cat >"$TMP/qs/bin/quickshell" <<'QS'
-#!/bin/sh
-case $1 in
-  list) [ -e "$QS_RUNNING" ] && echo "Instance x" ;;
-  ipc) shift 6; printf '[%s]\n' "$@" >>"$QS_LOG" ;;
-  *) [ -e /proc/$$/fd/9 ] && : >"$QS_RUNNING.lock-held"; : >"$QS_RUNNING" ;;
-esac
-QS
-chmod +x "$TMP/qs/bin/quickshell"
-af=$root/system/usr/local/bin/archelon-files
-export QS_LOG=$TMP/qs/log QS_RUNNING=$TMP/qs/running
-: >"$QS_RUNNING"
-(cd "$S" && PATH=$TMP/qs/bin:$PATH ARCHELON_SHELL_DIR=$TMP/qs/ui "$af" rel "-x://y" "file:///a%20b" $'new\nline' "dl/https://site" "sftp+x.y-z://h/p" 2>/dev/null)
-expect "relative, '-x://' and 'dl/https://' (paths), URIs as they are, newline paths left out" "$(tr '\n' ' ' <"$QS_LOG")" "[$S/rel] [$S/-x://y] [file:///a%20b] [$S/dl/https://site] [sftp+x.y-z://h/p] "
-if command -v flock >/dev/null && command -v setsid >/dev/null; then
-  rm -f "$QS_RUNNING"
-  (unset XDG_RUNTIME_DIR; PATH=$TMP/qs/bin:$PATH ARCHELON_SHELL_DIR=$TMP/qs/ui "$af" >/dev/null 2>&1)
-  expect "without XDG_RUNTIME_DIR the lock is in your cache, not /tmp" "$([[ -e $XDG_CACHE_HOME/archelon-files.lock ]] && echo cache)" "cache"
-  rm -f "$QS_RUNNING"; mkdir -p "$TMP/ro-cache"; chmod 555 "$TMP/ro-cache"
-  (unset XDG_RUNTIME_DIR; XDG_CACHE_HOME=$TMP/ro-cache/sub PATH=$TMP/qs/bin:$PATH ARCHELON_SHELL_DIR=$TMP/qs/ui "$af" >/dev/null 2>&1); rc=$?
-  expect "  a lock folder it can't make: Files still starts (just without the lock)" "$rc $([[ -e $QS_RUNNING ]] && echo started)" "0 started"
-  chmod 755 "$TMP/ro-cache"
-  expect "Files doesn't inherit the lock (or every later launch waits 5 s)" "$([[ -e $QS_RUNNING.lock-held ]] && echo held || echo free)" "free"
 fi
 
 echo
