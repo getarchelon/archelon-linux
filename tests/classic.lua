@@ -109,7 +109,8 @@ local C = load_fresh()
 expect("not Classic", C.is_classic(), false)
 expect("no opening rule", rules["classic-open-1"], nil)
 expect("the shell hears: keyboard", read(C.CURRENT), "keyboard")
-expect("maximise requests: ignored for tiled windows only", rules["suppress-maximize-events"].on and "global" or rules["classic-tiled-no-maximize"].match.float, false)
+expect("maximise requests: the global rule is off", rules["suppress-maximize-events"].on, false)
+expect("maximise requests: answered for tiled windows too", rules["classic-tiled-no-maximize"] == nil or not rules["classic-tiled-no-maximize"].on, true)
 local built = false
 for _, c in ipairs(execs) do if c == "archelon-titlebars ensure" then built = true end end
 expect("nothing floats: no titlebar build", built, false)

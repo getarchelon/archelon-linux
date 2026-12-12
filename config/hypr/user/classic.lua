@@ -670,13 +670,21 @@ function M.assist(address, zone)
 end
 
 -- Switching ---------------------------------------------------------------------------
--- Apps' own maximise requests reach Hyprland only from floating windows: a tiled window's
--- size is the layout's. (user/rules.lua's rule ignores them everywhere; this replaces it.)
+-- Apps' own maximise requests reach Hyprland from every window, floating or tiled: a
+-- double-click on an app's own titlebar (Chrome, Electron, GTK) maximises it, and the
+-- next one gives it back its size, like Archelon's own bar. Hyprland tells every app it
+-- is maximised already (so none draws shadows), so apps ask to unmaximise as often as to
+-- maximise; Hyprland takes either as "toggle". Ignoring them left the app redrawn as
+-- restored, drawn in from its edges, at the same size. A rule can't ignore them for tiled
+-- windows only: suppress_event is read once, when a window opens, and stays with it.
+-- (user/rules.lua's rule ignores them everywhere; this turns it off.)
 M.suppress_maximize = (package.loaded["user.rules"] or {}).suppress_maximize
 local function maximize_rules()
   local sup = M.suppress_maximize
   if sup then pcall(sup.set_enabled, sup, false) end
-  pcall(hl.window_rule, { name = "classic-tiled-no-maximize", match = { float = false }, suppress_event = "maximize" })
+  -- What earlier versions added, still in a session that reloads into this one.
+  pcall(hl.window_rule, { name = "classic-tiled-no-maximize", match = { float = false },
+    suppress_event = "maximize", enabled = false })
 end
 
 -- After any change of mode: rules, windows, bars, the shell.
