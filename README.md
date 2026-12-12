@@ -333,7 +333,8 @@ of its own for one that only changes files outside home. `tests/migrations.sh` r
   time you join it), scans use random ones, and IPv6 goes out from temporary addresses.
 - **Screen lock:** after 10 minutes away (5 on battery) and before sleep; Settings › Power
   changes it.
-- **Security Check:** `archelon-security` (Security Check, in the launcher) lists what
+- **Security Check:** `archelon-security` (Security Check in the launcher, and at the top
+  of Settings › Privacy & Security) lists what
   protects this computer (disk encryption, Secure Boot, firewall, AppArmor, Wi-Fi
   privacy, the SSH server, the screen lock, updates) and the command that fixes the rest.
 - **Secure Boot with your own keys:** `archelon-secureboot` walks you through it: it
