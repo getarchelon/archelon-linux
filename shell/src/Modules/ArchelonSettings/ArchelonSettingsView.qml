@@ -20,6 +20,11 @@ FocusScope {
     property string iconFont: "Material Symbols Rounded"
     property real radius: 8
     property bool framed: true      // a rounded panel (the preview); false in a real window
+    // A real window draws its own controls: it is the shell's, so it gets no titlebar from
+    // the compositor. The title area moves it (a double-click maximises), and minimise
+    // (where windows minimise to the Dock), maximise and close sit at the top right.
+    property bool windowControls: false
+    property bool canMinimize: false
 
     property var sections: []       // [{id, title, icon}] for the sidebar
     property string current: ""     // the section shown
@@ -54,6 +59,9 @@ FocusScope {
     signal openResult(int i)
     signal searched(string text)
     signal close()
+    signal startMove()
+    signal toggleMaximize()
+    signal minimize()
 
     // The keyboard's place: an index into `targets` (rows that do something) or results.
     property int focusIndex: 0
@@ -355,6 +363,58 @@ FocusScope {
                 id: titleBar
                 width: parent.width
                 height: view.blurb && !view.searching ? 92 : 72
+                // Behind the crumbs (a crumb that goes back takes its own clicks).
+                MouseArea {
+                    anchors.fill: parent
+                    enabled: view.windowControls
+                    acceptedButtons: Qt.LeftButton
+                    onPressed: view.startMove()
+                    onDoubleClicked: view.toggleMaximize()
+                }
+                // Minimise, maximise, close: quiet icons, a soft round highlight under the
+                // one you point at, close turning red (as on Archelon's titlebars).
+                Row {
+                    visible: view.windowControls
+                    anchors.right: parent.right
+                    anchors.rightMargin: 14
+                    y: 14
+                    spacing: 2
+                    z: 1
+                    Repeater {
+                        model: [
+                            { icon: "minimize", act: "minimize", shown: view.canMinimize },
+                            { icon: "crop_square", act: "maximize", shown: true },
+                            { icon: "close", act: "close", shown: true }
+                        ]
+                        Rectangle {
+                            id: wbtn
+                            required property var modelData
+                            readonly property bool danger: modelData.act === "close"
+                            visible: modelData.shown
+                            width: 30; height: 30
+                            radius: 15
+                            color: !wbMouse.containsMouse ? "transparent"
+                                 : danger ? "#e5484d" : Qt.rgba(view.text.r, view.text.g, view.text.b, 0.14)
+                            Text {
+                                anchors.centerIn: parent
+                                text: wbtn.modelData.icon
+                                font.family: view.iconFont
+                                font.pixelSize: 18
+                                color: wbMouse.containsMouse && wbtn.danger ? "white" : view.muted
+                            }
+                            MouseArea {
+                                id: wbMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                onClicked: {
+                                    if (wbtn.modelData.act === "minimize") view.minimize();
+                                    else if (wbtn.modelData.act === "maximize") view.toggleMaximize();
+                                    else view.close();
+                                }
+                            }
+                        }
+                    }
+                }
                 Row {
                     x: 36; y: 24
                     spacing: 8

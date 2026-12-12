@@ -265,6 +265,18 @@ Scope {
             call(row.call, row);
     }
 
+    // Windows minimise to the Dock only where they float: the mode of the workspace in
+    // front, as user/classic.lua writes it.
+    property bool floatingDesktop: false
+    FileView {
+        path: (Quickshell.env("XDG_RUNTIME_DIR") || "/tmp") + "/archelon-desktop-mode"
+        watchChanges: true
+        printErrors: false
+        onFileChanged: reload()
+        onLoaded: root.floatingDesktop = text().trim() === "classic"
+        onLoadFailed: root.floatingDesktop = false
+    }
+
     // ---- the window ----------------------------------------------------------------------------
     FloatingWindow {
         id: win
@@ -287,6 +299,11 @@ Scope {
             iconFont: Fonts.icons
             radius: Math.max(4, Math.min(Theme.cornerRadius, 12))
             framed: false
+            windowControls: true
+            canMinimize: root.floatingDesktop
+            onStartMove: if (typeof win.startSystemMove === "function") win.startSystemMove()
+            onToggleMaximize: win.maximized = !win.maximized
+            onMinimize: Quickshell.execDetached(["hyprctl", "eval", 'require("user.classic").minimize()'])
             controller: root
             sections: root.sections.map(s => ({ id: s.id, title: s.title, icon: s.icon }))
             current: root.section

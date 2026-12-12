@@ -47,6 +47,8 @@ Window {
         anchors.margins: 50
         font: sans.name
         iconFont: icons.name
+        windowControls: true   // as the real window has them
+        canMinimize: true
         sections: Schema.SECTIONS.map(s => ({ id: s.id, title: s.title, icon: s.icon }))
         current: win.section
         crumbs: win.page ? [win.sec.title, S.pageTitle(win.sec, win.page)] : [win.sec ? win.sec.title : ""]
