@@ -1118,8 +1118,9 @@ var LOCAL_SPEC = {
     acMonitorTimeout: {
         def: 0
     },
+    // Archelon: the screen locks itself when you're away (10 minutes plugged in, 5 on battery).
     acLockTimeout: {
-        def: 0
+        def: 600
     },
     acSuspendTimeout: {
         def: 0
@@ -1137,7 +1138,7 @@ var LOCAL_SPEC = {
         def: 0
     },
     batteryLockTimeout: {
-        def: 0
+        def: 300
     },
     batterySuspendTimeout: {
         def: 0
@@ -1193,8 +1194,9 @@ var LOCAL_SPEC = {
     lowerDisplayRefreshRateOnBattery: {
         def: false
     },
+    // Archelon: a laptop that wakes from sleep shows the lock screen, never the open desktop.
     lockBeforeSuspend: {
-        def: false
+        def: true
     },
     keepAwakeBlocksSleep: {
         def: false
