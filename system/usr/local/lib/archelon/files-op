@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""files-op: the work behind Archelon Files, out of the window's process.
+"""files-op: the work behind Archelon Shell's file browser (the file picker), out of the
+shell's process.
 
 Every command prints JSON, one object per line, so the app can show progress as it goes;
 a copy that takes an hour never holds up the window, and closing the window doesn't stop

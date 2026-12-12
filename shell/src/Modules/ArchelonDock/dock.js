@@ -6,7 +6,7 @@
 var STARTERS = [
     ["google-chrome", "firefox", "org.mozilla.firefox", "chromium", "brave-browser", "zen", "vivaldi-stable"],
     ["foot", "com.mitchellh.ghostty", "kitty", "Alacritty", "org.wezfurlong.wezterm"],
-    ["org.archelon.Files", "com.system76.CosmicFiles", "org.gnome.Nautilus", "org.kde.dolphin", "thunar", "nemo"]
+    ["com.system76.CosmicFiles", "org.gnome.Nautilus", "org.kde.dolphin", "thunar", "nemo"]
 ];
 
 // An app's id as it is compared: a window's app id, a desktop entry's id and a pin may

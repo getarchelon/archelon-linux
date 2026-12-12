@@ -42,7 +42,7 @@ colour, with close, maximise, tile and minimise as thin icons that light up unde
 pointer. Drag one to an edge for half the screen, to a corner for a quarter, or to the
 top to maximise; Snap Assist offers your other windows for the space left.
 
-<p align="center"><img src="docs/screenshots/floating.png" alt="Files floating with its slim titlebar on the Classic desktop, the Dock below" width="860"></p>
+<p align="center"><img src="docs/screenshots/floating.png" alt="A window floating with its slim titlebar on the Classic desktop, the Dock below" width="860"></p>
 
 **Super+Space** is one search for everything: apps, open windows, files, settings and
 Archelon's own actions, with instant answers. Type `apps ` to browse everything installed,
@@ -111,7 +111,7 @@ it, and a config of your own is never touched. The original is `nvim/` in this r
 
 | In the launcher | |
 | --- | --- |
-| **Files** | Archelon's own file browser: tabs, split view, thumbnails, drives |
+| **File Manager** | COSMIC Files (Super+E) |
 | **Google Chrome** | Browser (the default; Firefox if Chrome can't be installed) |
 | **Geary** | Email |
 | **Ghostty** / **foot** | The terminal (Super+Return), with zsh: suggestions as you type, syntax colours, a starship prompt. Ghostty with a graphics card, foot in a virtual machine (it needs no OpenGL); pick one for good in Settings › Apps › Default apps |

@@ -1465,6 +1465,52 @@ migrate
 expect "a classic.lua without those lines: left alone" "$MIGRATION_STATUS $(head -1 "$CL")" "0 -- mine"
 rm -f "$CL" "$TMP/classic.once"; export MIGRATIONS_DIR=$PREV_MIG
 
+echo "== 1797180000-cosmic-files-system"
+G=1797180000-cosmic-files-system
+PREV_MIG=$MIGRATIONS_DIR; export MIGRATIONS_DIR=$ARCHELON_ROOT/migrations
+mkdir -p "$TMP/cf-bin" "$TMP/cf-apps"
+touch "$TMP/cf-bin/archelon-files" "$TMP/cf-bin/archelon-file-picker" "$TMP/cf-apps/org.archelon.Files.desktop"
+: > "$TMP/root.log"
+ARCHELON_BIN=$TMP/cf-bin ARCHELON_APPS=$TMP/cf-apps run_migration $G >>"$TMP/out2" 2>&1
+expect "is a system migration" "$(migration_scope $G)" system
+expect "archelon-files and its launcher entry go, the file picker stays" \
+  "$MIGRATION_STATUS $(grep -c "^rm -f $TMP/cf-bin/archelon-files $TMP/cf-apps/org.archelon.Files.desktop$" "$TMP/root.log") $(grep -c 'archelon-file-picker\|files-op' "$TMP/root.log")" "0 1 0"
+rm -rf "$TMP/cf-bin" "$TMP/cf-apps"; export MIGRATIONS_DIR=$PREV_MIG
+
+echo "== 1797180001-cosmic-files"
+W=1797180001-cosmic-files
+PREV_MIG=$MIGRATIONS_DIR; export MIGRATIONS_DIR=$ARCHELON_ROOT/migrations
+VARS=$XDG_CONFIG_HOME/hypr/user/vars.lua
+SESSION=$XDG_STATE_HOME/dms/session.json
+mkdir -p "${VARS%/*}" "${SESSION%/*}"
+# xdg-mime: the folder default in a file, each change written down.
+cat > "$TMP/bin/xdg-mime" <<EOF
+#!/bin/sh
+case \$1 in
+  query) cat "$TMP/mime" ;;
+  default) echo "\$2" > "$TMP/mime" ;;
+esac
+EOF
+chmod +x "$TMP/bin/xdg-mime"
+( export PATH=$TMP/bin:$PATH
+  printf 'return {\n  fileManager = "archelon-files",\n}\n' > "$VARS"
+  echo org.archelon.Files.desktop > "$TMP/mime"
+  printf '{"dockPins": {"dock": [], "archelon": ["google-chrome", "org.archelon.Files", "foot"]}, "other": 1}\n' > "$SESSION"
+  migrate
+  expect "Super + E, folders and the Dock: COSMIC Files" \
+    "$MIGRATION_STATUS $(grep -c '"cosmic-files",' "$VARS") $(cat "$TMP/mime") $(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(",".join(d["dockPins"]["archelon"]), d["other"])' "$SESSION")" \
+    "0 1 com.system76.CosmicFiles.desktop google-chrome,com.system76.CosmicFiles,foot 1"
+  printf '{"dockPins": {"archelon": ["com.system76.CosmicFiles", "org.archelon.Files"]}}\n' > "$SESSION"
+  migrate
+  expect "  COSMIC Files pinned already: Files just goes" \
+    "$(python3 -c 'import json,sys; print(",".join(json.load(open(sys.argv[1]))["dockPins"]["archelon"]))' "$SESSION")" "com.system76.CosmicFiles"
+  printf 'return {\n  fileManager = "nautilus",\n}\n' > "$VARS"
+  echo org.gnome.Nautilus.desktop > "$TMP/mime"
+  migrate
+  expect "your own file manager and folder app: kept" "$MIGRATION_STATUS $(grep -c nautilus "$VARS") $(cat "$TMP/mime")" "0 1 org.gnome.Nautilus.desktop"
+)
+rm -f "$TMP/bin/xdg-mime" "$TMP/mime" "$VARS" "$SESSION"; export MIGRATIONS_DIR=$PREV_MIG
+
 echo "== every repo migration is safe to run twice"
 # Each on a home set up like the installer's (the repo's config/), with root steps only
 # logged and the desktop's commands stubbed: the second run must succeed and change nothing.
