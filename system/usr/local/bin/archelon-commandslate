@@ -7,7 +7,8 @@
 #       latest-linux.yml), check it against the feed's SHA-512, and install it into your
 #       home with a launcher entry (Beacon lists it) and a `commandslate` command. Then
 #       runs configure. Already installed: nothing to do (the app updates itself), unless
-#       --force. --if-online: offline, or on a machine CommandSlate has no build for,
+#       --force, or it came from a feed CommandSlate no longer publishes (then it's
+#       replaced by the current build; your data and settings stay). --if-online: offline, or on a machine CommandSlate has no build for,
 #       do nothing and succeed.
 #   archelon-commandslate configure
 #       Set CommandSlate up for Archelon: the agents Archelon installs (Claude Code,
@@ -26,7 +27,9 @@
 #       installed some other way (a package) is left to pacman.
 set -Eeuo pipefail
 
-FEED=${ARCHELON_COMMANDSLATE_FEED:-https://updates.commandslate.ai/command-slate/desktop/stable}
+# The desktop app's stable feed (electron-updater's latest-linux.yml), as commandslate.ai's
+# Linux download uses it. Until December 2026 it was command-slate/desktop/stable, now gone.
+FEED=${ARCHELON_COMMANDSLATE_FEED:-https://updates.commandslate.ai/app/stable}
 DATA_HOME=${XDG_DATA_HOME:-$HOME/.local/share}
 CONFIG_HOME=${XDG_CONFIG_HOME:-$HOME/.config}
 CACHE_HOME=${XDG_CACHE_HOME:-$HOME/.cache}
@@ -58,6 +61,11 @@ system_install() {
 }
 
 installed_version() { cat "$APP_DIR/CommandSlate.version" 2>/dev/null || echo unknown; }
+
+# The feed the installed AppImage came from (none recorded: before the move to app/stable).
+# A build from another feed checks that feed for updates, so it would never update.
+installed_feed() { cat "$APP_DIR/CommandSlate.feed" 2>/dev/null || true; }
+on_current_feed() { [[ $(installed_feed) == "$FEED" ]]; }
 
 feed_online() { curl -fsS --max-time 10 -o /dev/null "$FEED/latest-linux.yml" 2>/dev/null; }
 
@@ -163,13 +171,14 @@ cmd_install() {
     die "CommandSlate publishes Linux builds for x86_64 only (this is $(uname -m))"
   fi
   if ((force == 0)); then
-    if [[ -x $APP ]]; then
+    if [[ -x $APP ]] && on_current_feed; then
       [[ -x $BIN && -f $DESKTOP ]] || write_launcher
       say "already installed ($(installed_version)); it updates itself"
       return 0
     fi
     local other
-    if other=$(system_install); then say "already installed ($other)"; return 0; fi
+    if [[ ! -x $APP ]] && other=$(system_install); then say "already installed ($other)"; return 0; fi
+    [[ -x $APP ]] && say "CommandSlate $(installed_version) is from a feed that's gone; replacing it with the current build"
   fi
   if ! feed_online; then
     ((if_online)) && { say "offline; skipped (installs at a later login once online)"; return 0; }
@@ -195,6 +204,7 @@ cmd_install() {
   chmod 755 "$part"
   mv -f "$part" "$APP"
   echo "$version" > "$APP_DIR/CommandSlate.version"
+  echo "$FEED" > "$APP_DIR/CommandSlate.feed"
   write_launcher
   install_icon
   cmd_configure >/dev/null
@@ -373,6 +383,7 @@ cmd_status() {
   local other
   if [[ -x $APP ]]; then
     echo "CommandSlate $(installed_version): $APP"
+    on_current_feed || echo "from an old feed: archelon-commandslate install replaces it with the current build"
     echo "command: $BIN · launcher: $DESKTOP"
   elif other=$(system_install); then
     echo "CommandSlate (installed outside Archelon): $other"
@@ -387,7 +398,7 @@ cmd_status() {
 
 cmd_remove() {
   local f gone=0 other
-  for f in "$APP" "$APP_DIR/CommandSlate.version" "$BIN" "$DESKTOP" \
+  for f in "$APP" "$APP_DIR/CommandSlate.version" "$APP_DIR/CommandSlate.feed" "$BIN" "$DESKTOP" \
            "$CONFIG_HOME/matugen/dms/configs/commandslate.toml" "$ICONS"/*/apps/"$DESKTOP_ID".png; do
     [[ -e $f || -L $f ]] || continue
     rm -f "$f" && gone=1

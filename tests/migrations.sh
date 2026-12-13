@@ -1283,6 +1283,26 @@ EOF
     "0 app x 1 9.9.9 themed"
   out=$(ARCHELON_COMMANDSLATE_FEED=https://feed.test "$CS" install 2>&1); st=$?
   expect "install again: already installed, nothing downloaded" "$st $(grep -c 'already installed (9.9.9)' <<<"$out")" "0 1"
+  echo https://feed.test > "$HOME/.local/share/archelon/apps/CommandSlate.feed"
+  expect "the feed it came from: recorded" "$(cat "$HOME/.local/share/archelon/apps/CommandSlate.feed")" "https://feed.test"
+  # One from the old feed (no CommandSlate.feed, an older version): replaced, data kept.
+  rm -f "$HOME/.local/share/archelon/apps/CommandSlate.feed"; echo 0.4.20 > "$HOME/.local/share/archelon/apps/CommandSlate.version"
+  touch "$HOME/.local/share/commandslate/threads.db"
+  expect "status: one from an old feed says so" \
+    "$(ARCHELON_COMMANDSLATE_FEED=https://feed.test "$CS" status | grep -c '^from an old feed')" "1"
+  W=1797210000-commandslate-feed; rm -f "$PENDING"
+  ARCHELON_COMMANDSLATE_FEED=https://feed.test migrate
+  expect "1797210000-commandslate-feed: one from an old feed moves at the next login" \
+    "$MIGRATION_STATUS $([[ -e $PENDING ]] && echo pending)" "0 pending"
+  out=$(ARCHELON_COMMANDSLATE_FEED=https://feed.test "$CS" install --if-online 2>&1); st=$?
+  expect "install --if-online, from an old feed: replaced with the feed's build, your data kept" \
+    "$st $(grep -c 'from a feed that.s gone' <<<"$out") $(cat "$HOME/.local/share/archelon/apps/CommandSlate.version") $(cat "$HOME/.local/share/archelon/apps/CommandSlate.feed") $([[ -f $HOME/.local/share/commandslate/threads.db ]] && echo kept)" \
+    "0 1 9.9.9 https://feed.test kept"
+  rm -f "$PENDING"
+  ARCHELON_COMMANDSLATE_FEED=https://feed.test migrate
+  expect "1797210000-commandslate-feed: on the current feed, nothing to do" \
+    "$MIGRATION_STATUS $([[ -e $PENDING ]] && echo pending || echo none)" "0 none"
+  W=1796942635-commandslate
   mkdir -p "$HOME/.local/share/icons/hicolor/128x128/apps"
   touch "$HOME/.local/share/icons/hicolor/128x128/apps/commandslate-react.png" "$HOME/.local/share/commandslate/threads.db"
   out=$("$CS" remove 2>&1); st=$?
