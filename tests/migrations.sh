@@ -1212,6 +1212,10 @@ reset_conf
 
 echo "== 1796942635-commandslate"
 W=1796942635-commandslate
+# The machine's own agents (/usr/bin/codex, ~/.local/bin/claude...) stay out of sight:
+# here an agent is installed when the test puts it in the temp home.
+# shellcheck disable=SC2329  # called by the migrations run_migration sources
+has_cmd() { case $1 in claude|codex|grok|agy) [[ -x $HOME/.local/bin/$1 ]] ;; *) command -v "$1" >/dev/null 2>&1 ;; esac; }
 PENDING=$XDG_STATE_HOME/archelon/commandslate-pending
 CS_DATA=$HOME/.local/share/commandslate
 fake_uname() { printf '#!/bin/sh\n[ "$1" = -m ] && { echo %s; exit 0; }\n[ "$1" = -s ] && { echo Linux; exit 0; }\nexec /usr/bin/uname "$@"\n' "$1" > "$TMP/bin/uname"; chmod +x "$TMP/bin/uname"; }
@@ -1243,6 +1247,9 @@ fake_uname() { printf '#!/bin/sh\n[ "$1" = -m ] && { echo %s; exit 0; }\n[ "$1" 
   [[ -f $CS_DATA/settings.json ]] || tail -5 "$TMP/out2" | sed 's/^/        /'
   rm -rf "$CS_DATA" "$HOME/.local/share/archelon/apps" "$HOME/.local/bin/claude" "$TMP/bin/uname" "$HOME/Developer"
 }
+
+# shellcheck disable=SC2329  # as above: common.sh's own again
+has_cmd() { command -v "$1" >/dev/null 2>&1; }
 
 echo "== archelon-commandslate"
 CS=$ARCHELON_ROOT/system/usr/local/bin/archelon-commandslate

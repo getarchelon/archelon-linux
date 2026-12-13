@@ -230,12 +230,13 @@ build_aur_in() {   # build_aur_in DIR PKG "ALLOWED HOSTS"
   root pacman -U --noconfirm $pkgs
 }
 
-# A file from the repo to /usr/local/bin, unless it's there already.
+# A file from the repo to /usr/local/bin, unless it's there already. ARCHELON_HELPER_DIR
+# puts it elsewhere (tests: the machine running them may have its own).
 install_helper() {   # install_helper NAME
-  local name=$1
-  [[ -x /usr/local/bin/$name ]] && return 0
+  local name=$1 dir=${ARCHELON_HELPER_DIR:-/usr/local/bin}
+  [[ -x $dir/$name ]] && return 0
   [[ -n $REPO && -f $REPO/system/usr/local/bin/$name ]] || { warn "$name: not found in the Archelon repo"; return 1; }
-  root install -Dm755 "$REPO/system/usr/local/bin/$name" "/usr/local/bin/$name"
+  root install -Dm755 "$REPO/system/usr/local/bin/$name" "$dir/$name"
 }
 
 current_theme() {

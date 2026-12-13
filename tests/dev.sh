@@ -37,7 +37,7 @@ tool() {   # tool NAME BODY
 installed() { printf '%s\n' "$@" >> "$TMP/installed"; }
 dev() {
   env -i HOME="$TMP/home" PATH="$TMP/bin:/usr/bin:/bin" TMPDIR="$TMP" ARCHELON_DIR="$ARCHELON_ROOT" \
-    ARCHELON_SUDO="$TMP/bin/log-sudo" ARCHELON_SHELL_DIR="$TMP/shell" bash "$DEV" "$@"
+    ARCHELON_SUDO="$TMP/bin/log-sudo" ARCHELON_SHELL_DIR="$TMP/shell" ARCHELON_HELPER_DIR="$TMP/helpers" bash "$DEV" "$@"
 }
 state_of() { dev list | awk -F'\t' -v id="$1" '$1 == id {print $2}'; }
 
